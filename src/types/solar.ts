@@ -1,10 +1,13 @@
 export type CompassDirection = 'S' | 'SW' | 'SE' | 'W' | 'E' | 'NW' | 'NE' | 'N';
 
 export interface Roof {
+  id: string;          // Har bir tom uchun unikal ID (Multi-roof uchun)
+  name: string;        // Masalan: "1-Tom (Janub)", "Garaj tomi", "Sharqiy nishab"
   width: number;       // Santimetrlarda (masalan 1200 = 12m)
   height: number;      // Santimetrlarda (masalan 800 = 8m)
   pitch: number;       // 0° dan 60° gacha qiyalik burchagi
   azimuth: number;     // 0° - 360° (180° = Janub, 90° = Sharq, 270° = G'arb, 0° = Shimol)
+  tiltAngle: number;   // Panellarning kronshteyn qiyalik burchagi (20° - 35°, O'zbekiston uchun 30° - 35°)
   material?: 'metal_sheet' | 'tile' | 'flat_concrete' | 'slate';
 }
 
@@ -24,6 +27,7 @@ export interface SolarPanelSpec {
 
 export interface PlacedPanel {
   id: string;
+  roofId?: string;     // Qaysi tomga tegishli ekanligi (Multi-roof)
   specId: string;
   x: number;           // Tom chap chetidan santimetrda
   y: number;           // Tom tepa chetidan santimetrda
@@ -83,8 +87,10 @@ export interface AutoLayoutConfig {
   mode: 'max_fit' | 'center_row' | 'center_grid' | 'top_aligned';
   targetCount?: number;
   rotation: 0 | 90;
-  spacingCm: number; // Panellar orasidagi oraliq (standart 2 sm)
-  marginCm: number;  // Tom chetlaridan xavfsizlik masofasi (standart 20 sm)
+  spacingCm: number;      // Qatorlar orasidagi masofa (shading oraliq: 50 - 120 sm)
+  colSpacingCm?: number;  // Yonma-yon panellar orasidagi oraliq (2 - 3 sm, default 2.5)
+  marginCm: number;       // Tom chetlaridan xavfsizlik masofasi (30 - 50 sm, default 40)
+  tiltAngle?: number;     // Panellarning kronshteyn qiyalik burchagi (20° - 35°)
 }
 
 export interface ProjectData {
@@ -95,7 +101,9 @@ export interface ProjectData {
   clientPhone?: string;
   address?: string;    // Masalan: "Qo'yliq 6-massiv, 5-dom"
   notes?: string;
-  roof: Roof;
+  roof: Roof;          // Hozirgi tanlangan faol tom (orqaga moslik uchun)
+  roofs?: Roof[];      // Barcha tomlar ro'yxati (Multi-roof)
+  activeRoofId?: string; // Faol tom ID si
   panels: PlacedPanel[];
   financialSettings: FinancialSettings;
   createdAt: string;

@@ -9,6 +9,7 @@ import { SunShadowControls } from './SunShadowControls';
 
 interface Viewport3DProps {
   roof: Roof;
+  roofs?: Roof[];
   panels: PlacedPanel[];
   simulation: SimulationState;
   onSimulationChange: (sim: SimulationState) => void;
@@ -16,7 +17,6 @@ interface Viewport3DProps {
 
 /**
  * Haqiqiy fotovoltaik monokristall quyosh paneli yuzasi uchun yuqori aniqlikdagi tekstura
- * To'q ko'k/kulrang fon, kremniy katakchalari, ingichka kumush panjaralar va Multi-Busbar metallik simlar
  */
 function createPhotovoltaicTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -33,7 +33,7 @@ function createPhotovoltaicTexture(): THREE.CanvasTexture {
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, 1024, 2048);
 
-  // 2. Monokristall katakchalar (M10/G12 half-cut quyosh paneli: 12 qator x 6 ustun)
+  // 2. Monokristall katakchalar (M10/G12 half-cut: 12 qator x 6 ustun)
   const cols = 6;
   const rows = 12;
   const gap = 6;
@@ -45,7 +45,6 @@ function createPhotovoltaicTexture(): THREE.CanvasTexture {
       const x = gap + c * (cellW + gap);
       const y = gap + r * (cellH + gap);
 
-      // Monokristall kremniy yuzasi gradienti
       const cellGrad = ctx.createLinearGradient(x, y, x + cellW, y + cellH);
       cellGrad.addColorStop(0, '#0C1C33');
       cellGrad.addColorStop(0.4, '#132B4F');
@@ -53,7 +52,6 @@ function createPhotovoltaicTexture(): THREE.CanvasTexture {
       cellGrad.addColorStop(1, '#0B1A2F');
       ctx.fillStyle = cellGrad;
 
-      // Kesilgan burchakli monokristall katak (Chamfered wafer cell)
       const chamfer = 10;
       ctx.beginPath();
       ctx.moveTo(x + chamfer, y);
@@ -67,7 +65,6 @@ function createPhotovoltaicTexture(): THREE.CanvasTexture {
       ctx.closePath();
       ctx.fill();
 
-      // Nozik kumush panjaralar (Silver finger lines)
       ctx.strokeStyle = 'rgba(215, 230, 245, 0.28)';
       ctx.lineWidth = 1.0;
       for (let fy = y + 8; fy < y + cellH - 6; fy += 12) {
@@ -79,14 +76,12 @@ function createPhotovoltaicTexture(): THREE.CanvasTexture {
     }
   }
 
-  // 3. Multi-Busbar (MBB) — 10 ta vertikal yaltiroq kumushrang o'tkazgich simlar
+  // 3. Multi-Busbar (MBB) simlari
   const busbarCount = 10;
   const busbarSpacing = 1024 / (busbarCount + 1);
 
   for (let b = 1; b <= busbarCount; b++) {
     const bx = b * busbarSpacing;
-
-    // Kumush sim asosi
     ctx.strokeStyle = 'rgba(225, 235, 248, 0.85)';
     ctx.lineWidth = 3.2;
     ctx.beginPath();
@@ -94,7 +89,6 @@ function createPhotovoltaicTexture(): THREE.CanvasTexture {
     ctx.lineTo(bx, 2048);
     ctx.stroke();
 
-    // Markaziy nurlanish (metallic reflection core)
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
@@ -103,7 +97,7 @@ function createPhotovoltaicTexture(): THREE.CanvasTexture {
     ctx.stroke();
   }
 
-  // 4. Panelning tashqi montaj hoshiyasi (Frame inner line)
+  // 4. Montaj hoshiyasi
   ctx.strokeStyle = 'rgba(200, 215, 235, 0.4)';
   ctx.lineWidth = 2.5;
   ctx.strokeRect(3, 3, 1018, 2042);
@@ -115,8 +109,186 @@ function createPhotovoltaicTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+/**
+ * Bitta tomni va undagi quyosh panellarini maxsus kronshteyn tirgaklar bilan 3D da qurish
+ */
+function buildRoofAndBrackets3D(
+  targetRoof: Roof,
+  panels: PlacedPanel[],
+  texture: THREE.CanvasTexture | null,
+  isActive: boolean
+): THREE.Group {
+  const roofWM = targetRoof.width / 100;
+  const roofHM = targetRoof.height / 100;
+  const roofThicknessM = 0.15;
+
+  const roofGroup = new THREE.Group();
+
+  // Tom maydoni
+  const roofGeom = new THREE.BoxGeometry(roofWM, roofThicknessM, roofHM);
+  const roofMat = new THREE.MeshStandardMaterial({
+    color: isActive ? '#FFFFFF' : '#E2E8F0',
+    roughness: 0.65,
+    metalness: 0.1,
+  });
+  const roofMesh = new THREE.Mesh(roofGeom, roofMat);
+  roofMesh.receiveShadow = true;
+  roofMesh.castShadow = true;
+
+  const tiltedGroup = new THREE.Group();
+  tiltedGroup.position.y = 1.5;
+  tiltedGroup.rotation.x = THREE.MathUtils.degToRad(-targetRoof.pitch);
+  tiltedGroup.add(roofMesh);
+
+  // Faol tom hoshiyasi (aktivligini ko'rsatish)
+  if (isActive) {
+    const edgeGeom = new THREE.EdgesGeometry(roofGeom);
+    const edgeMat = new THREE.LineBasicMaterial({ color: '#F59E0B', linewidth: 2 });
+    const edgeMesh = new THREE.LineSegments(edgeGeom, edgeMat);
+    roofMesh.add(edgeMesh);
+  }
+
+  // Materiallar
+  const panelSurfaceMat = new THREE.MeshPhysicalMaterial({
+    map: texture || undefined,
+    color: 0xffffff,
+    roughness: 0.16,
+    metalness: 0.65,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.06,
+    reflectivity: 0.88,
+  });
+
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: '#94A3B8',
+    roughness: 0.25,
+    metalness: 0.88,
+  });
+
+  const backsheetMat = new THREE.MeshStandardMaterial({
+    color: '#080E1A',
+    roughness: 0.9,
+  });
+
+  const bracketMat = new THREE.MeshStandardMaterial({
+    color: '#64748B',
+    roughness: 0.25,
+    metalness: 0.92,
+  });
+
+  // Kronshteyn qiyalik burchagi (20°-35°, default 30°)
+  const tiltDeg = targetRoof.tiltAngle || 30;
+  const tiltRad = THREE.MathUtils.degToRad(tiltDeg);
+
+  panels.forEach((p) => {
+    const pWM = p.width / 100;
+    const pHM = p.height / 100;
+    const pThickM = 0.035;
+
+    const posX = p.x / 100 + pWM / 2 - roofWM / 2;
+    const posZ = p.y / 100 + pHM / 2 - roofHM / 2;
+    const baseElevation = roofThicknessM / 2 + 0.02;
+
+    const mountAssembly = new THREE.Group();
+    mountAssembly.position.set(posX, baseElevation, posZ);
+
+    // Tirgak balandliklari
+    const frontLegH = 0.06; // 6 sm oldingi oyoq
+    const rearLegH = frontLegH + pHM * Math.sin(tiltRad); // Orqa ko'tarilgan oyoq
+
+    const legThick = 0.03;
+    const legW = 0.035;
+
+    // A) Orqa ko'tarilgan tirgaklar (Chap va O'ng)
+    const rearLegGeom = new THREE.BoxGeometry(legW, rearLegH, legThick);
+    const rearLeft = new THREE.Mesh(rearLegGeom, bracketMat);
+    rearLeft.position.set(-pWM / 2 + 0.06, rearLegH / 2, -pHM / 2 + 0.04);
+    rearLeft.castShadow = true;
+    mountAssembly.add(rearLeft);
+
+    const rearRight = new THREE.Mesh(rearLegGeom, bracketMat);
+    rearRight.position.set(pWM / 2 - 0.06, rearLegH / 2, -pHM / 2 + 0.04);
+    rearRight.castShadow = true;
+    mountAssembly.add(rearRight);
+
+    // B) Oldingi pastki tirgaklar
+    const frontLegGeom = new THREE.BoxGeometry(legW, frontLegH, legThick);
+    const frontLeft = new THREE.Mesh(frontLegGeom, bracketMat);
+    frontLeft.position.set(-pWM / 2 + 0.06, frontLegH / 2, pHM / 2 - 0.04);
+    frontLeft.castShadow = true;
+    mountAssembly.add(frontLeft);
+
+    const frontRight = new THREE.Mesh(frontLegGeom, bracketMat);
+    frontRight.position.set(pWM / 2 - 0.06, frontLegH / 2, pHM / 2 - 0.04);
+    frontRight.castShadow = true;
+    mountAssembly.add(frontRight);
+
+    // C) Diagonal uchburchak tirgak profili
+    const diagLen = Math.sqrt(Math.pow(pHM, 2) + Math.pow(rearLegH - frontLegH, 2));
+    const diagGeom = new THREE.BoxGeometry(0.025, diagLen, 0.025);
+    const diagLeft = new THREE.Mesh(diagGeom, bracketMat);
+    diagLeft.rotation.x = Math.PI / 2 + tiltRad;
+    diagLeft.position.set(-pWM / 2 + 0.06, (frontLegH + rearLegH) / 2, 0);
+    diagLeft.castShadow = true;
+    mountAssembly.add(diagLeft);
+
+    const diagRight = new THREE.Mesh(diagGeom, bracketMat);
+    diagRight.rotation.x = Math.PI / 2 + tiltRad;
+    diagRight.position.set(pWM / 2 - 0.06, (frontLegH + rearLegH) / 2, 0);
+    diagRight.castShadow = true;
+    mountAssembly.add(diagRight);
+
+    // D) QIYLIK BURCHAGIDA KRONSHTEYNGA O'RNATILGAN PANEL
+    const panelTiltedGroup = new THREE.Group();
+    panelTiltedGroup.position.set(0, (frontLegH + rearLegH) / 2, 0);
+    panelTiltedGroup.rotation.x = -tiltRad;
+
+    // Alyuminiy ramka
+    const frameGeom = new THREE.BoxGeometry(pWM, pThickM, pHM);
+    const frameMesh = new THREE.Mesh(frameGeom, frameMat);
+    frameMesh.castShadow = true;
+    frameMesh.receiveShadow = true;
+    panelTiltedGroup.add(frameMesh);
+
+    // Qora orqa asos
+    const coreGeom = new THREE.BoxGeometry(pWM * 0.97, pThickM * 0.9, pHM * 0.97);
+    const coreMesh = new THREE.Mesh(coreGeom, backsheetMat);
+    panelTiltedGroup.add(coreMesh);
+
+    // Fotovoltaik shisha yuzasi
+    const surfaceGeom = new THREE.PlaneGeometry(pWM * 0.965, pHM * 0.965);
+    const surfaceMesh = new THREE.Mesh(surfaceGeom, panelSurfaceMat);
+    surfaceMesh.rotation.x = -Math.PI / 2;
+    surfaceMesh.position.y = pThickM / 2 + 0.002;
+    surfaceMesh.castShadow = true;
+    surfaceMesh.receiveShadow = true;
+    panelTiltedGroup.add(surfaceMesh);
+
+    // Montaj relslari
+    const railGeom = new THREE.BoxGeometry(pWM * 1.02, 0.04, 0.04);
+    const rail1 = new THREE.Mesh(railGeom, bracketMat);
+    rail1.position.set(0, -pThickM / 2 - 0.02, -pHM / 4);
+    rail1.castShadow = true;
+    panelTiltedGroup.add(rail1);
+
+    const rail2 = new THREE.Mesh(railGeom, bracketMat);
+    rail2.position.set(0, -pThickM / 2 - 0.02, pHM / 4);
+    rail2.castShadow = true;
+    panelTiltedGroup.add(rail2);
+
+    mountAssembly.add(panelTiltedGroup);
+    tiltedGroup.add(mountAssembly);
+  });
+
+  roofGroup.rotation.y = THREE.MathUtils.degToRad(-targetRoof.azimuth + 180);
+  roofGroup.add(tiltedGroup);
+
+  return roofGroup;
+}
+
 export const Viewport3D: React.FC<Viewport3DProps> = ({
   roof,
+  roofs = [],
   panels,
   simulation,
   onSimulationChange,
@@ -129,7 +301,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
   const sunLightRef = useRef<THREE.DirectionalLight | null>(null);
   const sunMeshRef = useRef<THREE.Mesh | null>(null);
-  const roofGroupRef = useRef<THREE.Group | null>(null);
+  const rootGroupRef = useRef<THREE.Group | null>(null);
   const panelTextureRef = useRef<THREE.CanvasTexture | null>(null);
 
   // 1. Sahna va WebGL initsializatsiyasi
@@ -140,12 +312,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const height = container.clientHeight;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#EFECE6'); // Sokin iliq me'moriy osmon foni
-    scene.fog = new THREE.FogExp2('#EFECE6', 0.015);
+    scene.background = new THREE.Color('#EFECE6');
+    scene.fog = new THREE.FogExp2('#EFECE6', 0.012);
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
-    camera.position.set(0, 13, 19);
+    camera.position.set(0, 16, 24);
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -164,21 +336,21 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     controls.dampingFactor = 0.05;
     controls.maxPolarAngle = Math.PI / 2 - 0.02;
     controls.minDistance = 2;
-    controls.maxDistance = 65;
+    controls.maxDistance = 85;
     controls.target.set(0, 2, 0);
     controlsRef.current = controls;
 
     // Yorug'lik
-    const hemiLight = new THREE.HemisphereLight('#FFFFFF', '#CBD5E1', 0.6);
+    const hemiLight = new THREE.HemisphereLight('#FFFFFF', '#CBD5E1', 0.65);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight('#FFF9EB', 2.1);
+    const sunLight = new THREE.DirectionalLight('#FFF9EB', 2.2);
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.width = 2048;
     sunLight.shadow.mapSize.height = 2048;
     sunLight.shadow.camera.near = 0.5;
-    sunLight.shadow.camera.far = 100;
-    const d = 28;
+    sunLight.shadow.camera.far = 120;
+    const d = 35;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
@@ -188,14 +360,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     sunLightRef.current = sunLight;
 
     // Quyosh shari
-    const sunGeom = new THREE.SphereGeometry(1.0, 32, 32);
+    const sunGeom = new THREE.SphereGeometry(1.2, 32, 32);
     const sunMat = new THREE.MeshBasicMaterial({ color: '#F59E0B' });
     const sunMesh = new THREE.Mesh(sunGeom, sunMat);
     scene.add(sunMesh);
     sunMeshRef.current = sunMesh;
 
     // Yer sathi
-    const groundGeom = new THREE.PlaneGeometry(140, 140);
+    const groundGeom = new THREE.PlaneGeometry(160, 160);
     const groundMat = new THREE.MeshStandardMaterial({
       color: '#E5E1D8',
       roughness: 0.85,
@@ -206,16 +378,15 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     ground.receiveShadow = true;
     scene.add(ground);
 
-    const gridHelper = new THREE.GridHelper(80, 80, '#CBD5E1', '#E2E8F0');
+    const gridHelper = new THREE.GridHelper(100, 100, '#CBD5E1', '#E2E8F0');
     gridHelper.position.y = 0.01;
     scene.add(gridHelper);
 
-    // Tom guruhi
-    const roofGroup = new THREE.Group();
-    scene.add(roofGroup);
-    roofGroupRef.current = roofGroup;
+    // Asosiy tomlar guruhi
+    const rootGroup = new THREE.Group();
+    scene.add(rootGroup);
+    rootGroupRef.current = rootGroup;
 
-    // Fotovoltaik teksturani initsializatsiya qilish
     panelTextureRef.current = createPhotovoltaicTexture();
 
     let animationFrameId: number;
@@ -254,7 +425,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     if (!sunLightRef.current || !sunMeshRef.current) return;
 
     const sun = calculateSunPosition(simulation.time, simulation.season);
-    const sunDistance = 38;
+    const sunDistance = 42;
 
     const altitudeRad = THREE.MathUtils.degToRad(sun.altitudeDeg);
     const azimuthRad = THREE.MathUtils.degToRad(sun.azimuthDeg);
@@ -271,138 +442,71 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     sunMeshRef.current.visible = sun.altitudeDeg > 0;
   }, [simulation.time, simulation.season]);
 
-  // 3. Tom va Panellarni 3D da qayta qurish (Realistik metallik fotovoltaik yuza)
+  // 3. Tomlar va Panellarni 3D da qayta qurish (Multi-Roof va Kronshteyn tirgaklar)
   useEffect(() => {
-    if (!roofGroupRef.current) return;
-    const group = roofGroupRef.current;
+    if (!rootGroupRef.current) return;
+    const root = rootGroupRef.current;
 
-    while (group.children.length > 0) {
-      const obj = group.children[0];
-      group.remove(obj);
+    while (root.children.length > 0) {
+      const obj = root.children[0];
+      root.remove(obj);
     }
 
-    const roofWM = roof.width / 100;
-    const roofHM = roof.height / 100;
-    const roofThicknessM = 0.15;
+    const allRoofs = roofs.length > 0 ? roofs : [roof];
+    const totalCount = allRoofs.length;
 
-    // Tom asosi
-    const roofGeom = new THREE.BoxGeometry(roofWM, roofThicknessM, roofHM);
-    const roofMat = new THREE.MeshStandardMaterial({
-      color: '#FFFFFF',
-      roughness: 0.65,
-      metalness: 0.1,
+    // Tomlarni bir-biriga xalaqit bermasdan yonma-yon joylashtirish
+    let currentX = 0;
+    const spacingBetweenRoofs = 3.5; // 3.5 metr masofa
+
+    // Markazlashtirish hisobi
+    const totalSpan = allRoofs.reduce((sum, r) => sum + r.width / 100, 0) + (totalCount - 1) * spacingBetweenRoofs;
+    let startX = -totalSpan / 2;
+
+    allRoofs.forEach((r, idx) => {
+      const rWM = r.width / 100;
+      const roofCenterX = startX + rWM / 2;
+      startX += rWM + spacingBetweenRoofs;
+
+      // Shu tomga tegishli panellar
+      const roofPanels = panels.filter((p) => {
+        if (p.roofId) return p.roofId === r.id;
+        return idx === 0;
+      });
+
+      const isActive = r.id === roof.id;
+      const roof3D = buildRoofAndBrackets3D(r, roofPanels, panelTextureRef.current, isActive);
+      roof3D.position.x = totalCount > 1 ? roofCenterX : 0;
+      root.add(roof3D);
     });
-    const roofMesh = new THREE.Mesh(roofGeom, roofMat);
-    roofMesh.receiveShadow = true;
-    roofMesh.castShadow = true;
-
-    const tiltedGroup = new THREE.Group();
-    tiltedGroup.position.y = 1.5;
-    tiltedGroup.rotation.x = THREE.MathUtils.degToRad(-roof.pitch);
-
-    tiltedGroup.add(roofMesh);
-
-    // MATERIALlar:
-    // 1. Fotovoltaik haqiqiy quyosh oynasi (Teksturali, quyosh nurida kumush simlari yaltiraydi)
-    const panelSurfaceMat = new THREE.MeshPhysicalMaterial({
-      map: panelTextureRef.current || undefined,
-      color: 0xffffff,              // Rang o'zgarmasligi uchun toza oq asos
-      roughness: 0.16,              // Silliq toblangan quyosh oynasi
-      metalness: 0.65,              // Kumush panjaralar va kremniy metallik akslanishi
-      clearcoat: 0.95,              // Ustki toblangan shisha qatlami
-      clearcoatRoughness: 0.06,
-      reflectivity: 0.88,
-    });
-
-    // 2. Anodlangan kumushrang alyuminiy ramka
-    const frameMat = new THREE.MeshStandardMaterial({
-      color: '#94A3B8',
-      roughness: 0.25,
-      metalness: 0.88,
-    });
-
-    // 3. Qora orqa qatlam (Backsheet)
-    const backsheetMat = new THREE.MeshStandardMaterial({
-      color: '#080E1A',
-      roughness: 0.9,
-    });
-
-    // 4. Montaj relslari (Karkas)
-    const railMat = new THREE.MeshStandardMaterial({
-      color: '#64748B',
-      roughness: 0.28,
-      metalness: 0.9,
-    });
-
-    panels.forEach((p) => {
-      const pWM = p.width / 100;
-      const pHM = p.height / 100;
-      const pThickM = 0.035;
-
-      const posX = p.x / 100 + pWM / 2 - roofWM / 2;
-      const posZ = p.y / 100 + pHM / 2 - roofHM / 2;
-      const posY = roofThicknessM / 2 + pThickM / 2 + 0.04;
-
-      const panelGroup = new THREE.Group();
-      panelGroup.position.set(posX, posY, posZ);
-
-      // A) Alyuminiy ramka (Frame)
-      const frameGeom = new THREE.BoxGeometry(pWM, pThickM, pHM);
-      const frameMesh = new THREE.Mesh(frameGeom, frameMat);
-      frameMesh.castShadow = true;
-      frameMesh.receiveShadow = true;
-      panelGroup.add(frameMesh);
-
-      // B) Qora orqa asos (Dark core)
-      const coreGeom = new THREE.BoxGeometry(pWM * 0.97, pThickM * 0.9, pHM * 0.97);
-      const coreMesh = new THREE.Mesh(coreGeom, backsheetMat);
-      panelGroup.add(coreMesh);
-
-      // C) ASOSIY QUYOSH PANELI YUZASI (PlaneGeometry bilan tekis, yuqori aniqlikdagi tekstura)
-      const surfaceGeom = new THREE.PlaneGeometry(pWM * 0.965, pHM * 0.965);
-      const surfaceMesh = new THREE.Mesh(surfaceGeom, panelSurfaceMat);
-      surfaceMesh.rotation.x = -Math.PI / 2;
-      surfaceMesh.position.y = pThickM / 2 + 0.002; // Ramkadan 2mm tepada tekis oynadek yotadi
-      surfaceMesh.castShadow = true;
-      surfaceMesh.receiveShadow = true;
-      panelGroup.add(surfaceMesh);
-
-      // D) Montaj relslari (karkas)
-      const railGeom = new THREE.BoxGeometry(pWM * 1.02, 0.04, 0.04);
-      const rail1 = new THREE.Mesh(railGeom, railMat);
-      rail1.position.set(0, -pThickM / 2 - 0.02, -pHM / 4);
-      rail1.castShadow = true;
-      panelGroup.add(rail1);
-
-      const rail2 = new THREE.Mesh(railGeom, railMat);
-      rail2.position.set(0, -pThickM / 2 - 0.02, pHM / 4);
-      rail2.castShadow = true;
-      panelGroup.add(rail2);
-
-      tiltedGroup.add(panelGroup);
-    });
-
-    group.rotation.y = THREE.MathUtils.degToRad(-roof.azimuth + 180);
-    group.add(tiltedGroup);
-  }, [roof, panels]);
+  }, [roof, roofs, panels]);
 
   return (
     <div className="relative w-full h-full bg-cream-100 overflow-hidden select-none">
       <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 
+      {/* Quyosh va Mavsumiy simulyatsiya boshqaruvi */}
       <SunShadowControls
         simulation={simulation}
         onSimulationChange={onSimulationChange}
         roofPitch={roof.pitch}
       />
 
-      <div className="absolute bottom-28 left-4 z-10 bg-white/95 backdrop-blur-md px-3.5 py-2 rounded-2xl border border-cream-200 shadow-sm text-xs text-navy-800">
-        <div className="font-bold flex items-center gap-1.5 text-navy-950">
-          <span>3D Tom: {roof.pitch}° qiyalik</span>
-        </div>
-        <div className="text-[11px] text-gray-500 mt-0.5">
-          Real fotovoltaik tekstura va metallik shisha reflection • 360° aylantiring
-        </div>
+      {/* 3D Ma'lumot va Kronshteyn nishoni */}
+      <div className="absolute top-4 left-4 z-20 flex flex-wrap items-center gap-2 bg-white/95 dark:bg-navy-900/95 backdrop-blur-md px-3.5 py-1.5 rounded-2xl border border-cream-200 dark:border-navy-700 shadow-md text-xs font-semibold text-navy-900 dark:text-cream-100 pointer-events-none">
+        <span className="font-bold text-amber-600 dark:text-amber-400">🏠 3D Vizualizatsiya</span>
+        <span className="text-gray-300 dark:text-navy-700">|</span>
+        <span>Tom qiyaligi: {roof.pitch}°</span>
+        <span className="text-gray-300 dark:text-navy-700">|</span>
+        <span className="text-amber-600 dark:text-amber-400 font-bold">
+          Kronshteyn qiyaligi: {roof.tiltAngle || 30}°
+        </span>
+        {roofs.length > 1 && (
+          <>
+            <span className="text-gray-300 dark:text-navy-700">|</span>
+            <span className="text-purple-600 font-bold">{roofs.length} ta tom</span>
+          </>
+        )}
       </div>
     </div>
   );

@@ -1,8 +1,16 @@
 import { Roof, SolarPanelSpec, PlacedPanel, AutoLayoutConfig } from '@/types/solar';
+import {
+  COLUMN_GAP_CM,
+  ROOF_SAFETY_MARGIN_CM,
+  calculateOptimalRowSpacing,
+} from './geometry';
 
 /**
  * AI Aqlli Avto-Joylashtirish (Smart Layout Generator)
- * Tom o'lchamlari va oraliqlarni millimetrgacha santimetrda simmetrik hisoblaydi
+ * Talab bo'yicha:
+ * - Yonma-yon panellar orasida: 2–3 sm (default 2.5 sm)
+ * - Qatorlar orasida (soya tushirmaslik): 50–120 sm (qiyalik burchagiga qarab)
+ * - Tom chetlaridan xavfsizlik masofasi: 30–50 sm (default 40 sm)
  */
 export function generateSmartLayout(
   roof: Roof,
@@ -12,16 +20,26 @@ export function generateSmartLayout(
   const rotation = config.rotation;
   const panelW = rotation === 0 ? spec.width : spec.height;
   const panelH = rotation === 0 ? spec.height : spec.width;
-  const spacing = config.spacingCm || 2;
-  const margin = config.marginCm || 20;
+
+  // 1. Yonma-yon bo'shliq (2–3 sm, default 2.5 sm)
+  const colSpacing = config.colSpacingCm ?? COLUMN_GAP_CM;
+
+  // 2. Qatorlar oralig'i (50–120 sm, soya tushmaslik uchun)
+  const rowSpacing =
+    config.spacingCm && config.spacingCm >= 50
+      ? config.spacingCm
+      : calculateOptimalRowSpacing(roof.tiltAngle || 30, panelH);
+
+  // 3. Tom chetlaridan xavfsizlik chegarasi (30–50 sm, default 40 sm)
+  const margin = config.marginCm && config.marginCm >= 30 ? config.marginCm : ROOF_SAFETY_MARGIN_CM;
 
   // Foydalanish mumkin bo'lgan maksimal maydon
   const availW = Math.max(0, roof.width - 2 * margin);
   const availH = Math.max(0, roof.height - 2 * margin);
 
-  // Maksimal sig'adigan ustunlar va qatorlar
-  const maxCols = Math.max(0, Math.floor((availW + spacing) / (panelW + spacing)));
-  const maxRows = Math.max(0, Math.floor((availH + spacing) / (panelH + spacing)));
+  // Maksimal sig'adigan ustunlar va qatorlar (aniq bo'shliqlarni ayirib hisoblash)
+  const maxCols = Math.max(0, Math.floor((availW + colSpacing) / (panelW + colSpacing)));
+  const maxRows = Math.max(0, Math.floor((availH + rowSpacing) / (panelH + rowSpacing)));
 
   if (maxCols === 0 || maxRows === 0) {
     return []; // Tom juda kichik
@@ -40,7 +58,6 @@ export function generateSmartLayout(
 
     case 'center_grid': {
       if (targetTotal && targetTotal > 0) {
-        // Maqsadli songa mos keluvchi eng simmetrik qator va ustunlarni topish
         let bestCols = 1;
         let bestRows = 1;
         let minDiff = Infinity;
@@ -59,7 +76,6 @@ export function generateSmartLayout(
         cols = bestCols;
         rows = bestRows;
       } else {
-        // Standart 2x2 yoki 2x3
         cols = Math.min(2, maxCols);
         rows = Math.min(2, maxRows);
       }
@@ -94,17 +110,15 @@ export function generateSmartLayout(
   if (cols === 0 || rows === 0) return [];
 
   // Blokning umumiy o'lchamlari
-  const totalBlockW = cols * panelW + (cols - 1) * spacing;
-  const totalBlockH = rows * panelH + (rows - 1) * spacing;
+  const totalBlockW = cols * panelW + (cols - 1) * colSpacing;
+  const totalBlockH = rows * panelH + (rows - 1) * rowSpacing;
 
   // Boshlang'ich koordinatalar
-  // Gorizontal markazlashtirish
   const startX = Math.max(margin, Math.round(((roof.width - totalBlockW) / 2) * 10) / 10);
-  
-  // Vertikal joylashuv: top_aligned bo'lsa tepadan 'margin', aks holda markazda
-  const startY = config.mode === 'top_aligned'
-    ? margin
-    : Math.max(margin, Math.round(((roof.height - totalBlockH) / 2) * 10) / 10);
+  const startY =
+    config.mode === 'top_aligned'
+      ? margin
+      : Math.max(margin, Math.round(((roof.height - totalBlockH) / 2) * 10) / 10);
 
   const panels: PlacedPanel[] = [];
   let count = 0;
@@ -114,11 +128,12 @@ export function generateSmartLayout(
     for (let c = 0; c < cols; c++) {
       if (count >= maxLimit) break;
 
-      const posX = Math.round((startX + c * (panelW + spacing)) * 10) / 10;
-      const posY = Math.round((startY + r * (panelH + spacing)) * 10) / 10;
+      const posX = Math.round((startX + c * (panelW + colSpacing)) * 10) / 10;
+      const posY = Math.round((startY + r * (panelH + rowSpacing)) * 10) / 10;
 
       panels.push({
         id: `panel-${Date.now()}-${r}-${c}-${Math.random().toString(36).substr(2, 4)}`,
+        roofId: roof.id,
         specId: spec.id,
         x: posX,
         y: posY,

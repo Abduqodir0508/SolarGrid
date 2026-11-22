@@ -5,6 +5,11 @@ import { Roof, SolarPanelSpec, AutoLayoutConfig, PlacedPanel } from '@/types/sol
 import { DEFAULT_SOLAR_PANELS } from '@/constants/solarPanels';
 import { generateSmartLayout } from '@/utils/layoutGenerator';
 import {
+  calculateOptimalRowSpacing,
+  COLUMN_GAP_CM,
+  ROOF_SAFETY_MARGIN_CM,
+} from '@/utils/geometry';
+import {
   Wand2,
   X,
   Sparkles,
@@ -13,6 +18,8 @@ import {
   AlignVerticalJustifyStart,
   Maximize,
   Check,
+  Shield,
+  Layers,
 } from 'lucide-react';
 
 interface SmartLayoutModalProps {
@@ -41,15 +48,19 @@ export const SmartLayoutModal: React.FC<SmartLayoutModalProps> = ({
   if (!isOpen) return null;
 
   const currentSpec = allSpecs.find((s) => s.id === selectedSpecId) || allSpecs[0];
+  const activePanelHeight = rotation === 0 ? currentSpec.height : currentSpec.width;
+  const optimalRowSpacing = calculateOptimalRowSpacing(roof.tiltAngle || 30, activePanelHeight);
 
-  // Algoritmni sinab ko'rish va natijani hisoblash
+  // Algoritmni sinab ko'rish va natijani hisoblash (Aniq oraliqlar bilan)
   const previewPanels = generateSmartLayout(roof, currentSpec, {
     specId: currentSpec.id,
     mode,
     rotation,
     targetCount: useMaxCount ? undefined : targetCount,
-    spacingCm: 2,
-    marginCm: 20,
+    spacingCm: optimalRowSpacing, // 50-120 sm qatorlar oralig'i
+    colSpacingCm: COLUMN_GAP_CM,  // 2.5 sm yonma-yon
+    marginCm: ROOF_SAFETY_MARGIN_CM, // 40 sm chetlar
+    tiltAngle: roof.tiltAngle || 30,
   });
 
   const previewCapacityKw = Math.round(((previewPanels.length * currentSpec.power) / 1000) * 100) / 100;
@@ -253,14 +264,14 @@ export const SmartLayoutModal: React.FC<SmartLayoutModalProps> = ({
 
         {/* AI Hisob-kitob natijasi (Live preview card) */}
         <div className="bg-gradient-to-r from-purple-50 to-cream-100 p-4 rounded-2xl border border-purple-200 mb-5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between mb-2">
             <div>
               <span className="text-xs font-bold text-navy-900 flex items-center gap-1">
                 <Sparkles className="w-3.5 h-3.5 text-purple-600" />
-                AI Hisobladi:
+                AI Standartlar Bo'yicha Hisobladi:
               </span>
               <p className="text-[11px] text-gray-600 mt-0.5">
-                Tom: {(roof.width / 100).toFixed(1)}m × {(roof.height / 100).toFixed(1)}m, 2 sm montaj oraliq
+                Tom: {(roof.width / 100).toFixed(1)}m × {(roof.height / 100).toFixed(1)}m
               </p>
             </div>
             <div className="text-right">
@@ -268,8 +279,23 @@ export const SmartLayoutModal: React.FC<SmartLayoutModalProps> = ({
                 {previewPanels.length} ta panel
               </span>
               <span className="block text-[11px] font-bold text-navy-800">
-                {previewCapacityKw} kVt tizim quvvati
+                {previewCapacityKw} kVt quvvat
               </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-purple-200/80 text-[10px] text-gray-700 font-medium">
+            <div className="bg-white/80 p-1.5 rounded-lg border border-purple-100 text-center">
+              <span className="text-gray-400 block text-[9px]">Qatorlar oralig'i</span>
+              <span className="font-bold text-purple-900">{optimalRowSpacing} sm</span>
+            </div>
+            <div className="bg-white/80 p-1.5 rounded-lg border border-purple-100 text-center">
+              <span className="text-gray-400 block text-[9px]">Yonma-yon</span>
+              <span className="font-bold text-purple-900">{COLUMN_GAP_CM} sm</span>
+            </div>
+            <div className="bg-white/80 p-1.5 rounded-lg border border-purple-100 text-center">
+              <span className="text-gray-400 block text-[9px]">Tom chetidan</span>
+              <span className="font-bold text-purple-900">{ROOF_SAFETY_MARGIN_CM} sm</span>
             </div>
           </div>
         </div>

@@ -2,8 +2,8 @@
 
 import React, { useEffect } from 'react';
 import confetti from 'canvas-confetti';
-import { ProjectData, CalculationResult } from '@/types/solar';
-import { calculateProjectMetrics } from '@/utils/solarCalc';
+import { ProjectData } from '@/types/solar';
+import { calculateMultiRoofMetrics } from '@/utils/solarCalc';
 import {
   Printer,
   X,
@@ -16,6 +16,8 @@ import {
   DollarSign,
   Ruler,
   Leaf,
+  Layers,
+  Sliders,
 } from 'lucide-react';
 
 interface EstimateModalProps {
@@ -31,11 +33,13 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
   project,
   onUpdateClientInfo,
 }) => {
-  const metrics: CalculationResult = calculateProjectMetrics(
-    project.roof,
+  const roofsList = project.roofs && project.roofs.length > 0 ? project.roofs : [project.roof];
+  const multiSummary = calculateMultiRoofMetrics(
+    roofsList,
     project.panels,
     project.financialSettings
   );
+  const metrics = multiSummary.combined;
 
   // Confetti animatsiyasi ochilganda
   useEffect(() => {
@@ -47,9 +51,7 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
           origin: { y: 0.6 },
           colors: ['#F59E0B', '#10B981', '#1E293B'],
         });
-      } catch (e) {
-        // Confetti xatosi bo'lsa indamay o'tish
-      }
+      } catch (e) {}
     }
   }, [isOpen, project.panels.length]);
 
@@ -60,14 +62,13 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
   };
 
   // Usta uchun montaj qatorlarini guruhlash
-  // Panellarni Y bo'yicha saralash va qatorlarga ajratish (agar Y lari 10 sm farq qilsa, bitta qatorda)
   const rowsMap = new Map<number, typeof project.panels>();
   const sortedPanels = [...project.panels].sort((a, b) => a.y - b.y || a.x - b.x);
 
   sortedPanels.forEach((p) => {
     let foundRowKey: number | null = null;
     for (const key of Array.from(rowsMap.keys())) {
-      if (Math.abs(key - p.y) < 15) {
+      if (Math.abs(key - p.y) < 25) {
         foundRowKey = key;
         break;
       }
@@ -102,7 +103,7 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-navy-950/70 backdrop-blur-sm overflow-y-auto animate-in fade-in">
       <div className="bg-white rounded-3xl max-w-4xl w-full p-6 sm:p-8 shadow-2xl border border-cream-200 relative my-auto max-h-[95vh] overflow-y-auto print:max-h-none print:shadow-none print:border-none print:p-0 print:m-0 print:w-full print:max-w-none">
         
-        {/* Bosib chiqarishda ko'rinmaydigan yuqori boshqaruv paneli */}
+        {/* Yuqori boshqaruv paneli (Chop etilganda yashirin) */}
         <div className="flex items-center justify-between pb-4 mb-6 border-b border-cream-200 print:hidden">
           <div className="flex items-center gap-2">
             <div className="p-2 rounded-xl bg-amber-50 text-amber-600 border border-amber-200">
@@ -110,10 +111,10 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
             </div>
             <div>
               <h2 className="text-lg font-bold text-navy-900">
-                Loyiha Smetasi va Montaj Sxemasi
+                Loyiha Smetasi va Montaj Sxemasi (Multi-Roof)
               </h2>
               <p className="text-xs text-navy-600">
-                Chop etish (Print / PDF) uchun to'liq tayyorlangan rasmiy hujjat
+                Chop etish (Print / PDF) uchun to'liq tayyorlangan rasmiy muhandislik hujjati
               </p>
             </div>
           </div>
@@ -135,7 +136,7 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
           </div>
         </div>
 
-        {/* PRINT HUJJAT BOSHI (Chop etilganda ham chiqadi) */}
+        {/* PRINT HUJJAT BOSHI */}
         <div className="space-y-6 text-navy-900">
           
           {/* Hujjat shapkasi */}
@@ -150,82 +151,130 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
                   MUHANDISLIK SMETASI
                 </span>
               </div>
-              <p className="text-xs text-navy-700 mt-1">
-                Quyosh elektr stansiyasi montaj sxemasi va iqtisodiy hisob-kitobi
+              <p className="text-xs text-navy-600 mt-1">
+                Quyosh fotoelektr tizimlari konstruksiyasi va montaj loyihasi
               </p>
             </div>
 
             <div className="text-right text-xs">
-              <div className="font-bold text-navy-900">
-                Sana: {new Date().toLocaleDateString('uz-UZ')}
-              </div>
-              <div className="text-navy-600">
-                Hujjat №: SG-{Date.now().toString().slice(-6)}
-              </div>
+              <p className="font-bold text-navy-900">Hujjat sanasi: {new Date().toLocaleDateString('uz-UZ')}</p>
+              <p className="text-gray-500 font-mono">Loyiha ID: {project.id.slice(0, 14)}</p>
             </div>
           </div>
 
-          {/* Mijoz va Loyiha rekvizitlari */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-cream-50 p-4 rounded-2xl border border-cream-200">
+          {/* Obyekt va Mijoz ma'lumotlari */}
+          <div className="bg-cream-50 p-4 rounded-2xl border border-cream-200 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
             <div>
-              <span className="text-[11px] font-bold text-navy-700 uppercase tracking-wider block mb-1">
-                Loyiha ma'lumotlari:
+              <span className="text-gray-500 block uppercase font-bold text-[10px]">Obyekt / Loyiha:</span>
+              <strong className="text-sm font-black text-navy-950 block">{project.projectName}</strong>
+              <span className="text-navy-700 block mt-0.5">Manzil: {project.address || "Ko'rsatilmagan"}</span>
+              <span className="text-navy-700 block mt-0.5 font-semibold text-amber-800">
+                Tomlar soni: {roofsList.length} ta seksiya
               </span>
-              <div className="text-sm font-bold text-navy-900">
-                {project.projectName}
-              </div>
-              <div className="text-xs text-navy-700 mt-0.5">
-                Tom: {(project.roof.width / 100).toFixed(2)} m × {(project.roof.height / 100).toFixed(2)} m ({metrics.roofAreaSqM} m²)
-              </div>
-              <div className="text-xs text-navy-700">
-                Qiyalik: {project.roof.pitch}° | Yo'nalish: {project.roof.azimuth}° ({metrics.efficiencyScore}% unumdorlik)
-              </div>
             </div>
 
-            <div className="print:text-left">
-              <span className="text-[11px] font-bold text-navy-700 uppercase tracking-wider block mb-1">
-                Buyurtmachi (Mijoz):
-              </span>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={project.clientName}
-                  onChange={(e) => onUpdateClientInfo(e.target.value, project.clientPhone || '')}
-                  className="text-sm font-bold text-navy-900 bg-transparent border-b border-dashed border-gray-400 focus:border-amber-500 outline-none print:border-none"
-                  placeholder="Mijoz ismi (masalan: Alisher Navoiy)"
-                />
+            <div>
+              <span className="text-gray-500 block uppercase font-bold text-[10px]">Buyurtmachi (Mijoz):</span>
+              <strong className="text-sm font-black text-navy-950 block">{project.clientName}</strong>
+              <span className="text-navy-700 block mt-0.5">Telefon: {project.clientPhone || "Kiritilmagan"}</span>
+            </div>
+          </div>
+
+          {/* KO'P TOMLAR BO'YICHA TAFSILOTLAR (MULTI-ROOF JADVALI) */}
+          {roofsList.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 text-navy-900">
+                <Layers className="w-5 h-5 text-amber-600" />
+                <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wide">
+                  1. Tomlar va seksiyalar bo'yicha hisob-kitob ({roofsList.length} ta tom)
+                </h3>
               </div>
-              <div className="mt-1">
-                <input
-                  type="text"
-                  value={project.clientPhone || ''}
-                  onChange={(e) => onUpdateClientInfo(project.clientName, e.target.value)}
-                  className="text-xs text-navy-700 bg-transparent border-b border-dashed border-gray-400 focus:border-amber-500 outline-none print:border-none"
-                  placeholder="Telefon raqami: +998 90 123-45-67"
-                />
+
+              <div className="overflow-x-auto rounded-2xl border border-cream-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-cream-100 text-navy-800 uppercase font-bold text-[10px] tracking-wider border-b border-cream-200">
+                    <tr>
+                      <th className="px-3 py-2.5">Tom / Seksiya</th>
+                      <th className="px-3 py-2.5">O'lchamlari</th>
+                      <th className="px-3 py-2.5">Qiyalik & Azimut</th>
+                      <th className="px-3 py-2.5">Kronshteyn</th>
+                      <th className="px-3 py-2.5">Panellar</th>
+                      <th className="px-3 py-2.5">Quvvat</th>
+                      <th className="px-3 py-2.5">Oylik ishlab chiqarish</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-cream-200 bg-white">
+                    {multiSummary.byRoof.map((item, idx) => (
+                      <tr key={item.roof.id || idx} className="hover:bg-cream-50 font-medium">
+                        <td className="px-3 py-2 font-bold text-navy-950">{item.roof.name || `${idx + 1}-Tom`}</td>
+                        <td className="px-3 py-2 font-mono">
+                          {(item.roof.width / 100).toFixed(1)} × {(item.roof.height / 100).toFixed(1)} m
+                        </td>
+                        <td className="px-3 py-2">
+                          {item.roof.pitch}° / {item.roof.azimuth === 180 ? 'Janub' : `${item.roof.azimuth}°`}
+                        </td>
+                        <td className="px-3 py-2 font-bold text-amber-700">
+                          📐 {item.roof.tiltAngle || 30}°
+                        </td>
+                        <td className="px-3 py-2 font-bold text-navy-900">{item.panels.length} ta</td>
+                        <td className="px-3 py-2 font-bold text-emerald-700">{item.metrics.totalCapacityKw} kVt</td>
+                        <td className="px-3 py-2 text-navy-800">{item.metrics.monthlyProductionKwh} kVt·s</td>
+                      </tr>
+                    ))}
+                    <tr className="bg-cream-100 font-extrabold text-navy-950">
+                      <td colSpan={4} className="px-3 py-2 uppercase">JAMI BARCHA TOMLAR BO'YICHA:</td>
+                      <td className="px-3 py-2 text-amber-700">{metrics.totalPanels} ta</td>
+                      <td className="px-3 py-2 text-emerald-700">{metrics.totalCapacityKw} kVt</td>
+                      <td className="px-3 py-2">{metrics.monthlyProductionKwh} kVt·s</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* MONTAJ VA BO'SHLIQ STANDARTLARI */}
+          <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 space-y-2 text-xs">
+            <div className="flex items-center gap-2 text-amber-900 font-bold">
+              <Sliders className="w-4 h-4 text-amber-600" />
+              <span>O'zbekiston montaj va soya tushmaslik standartlari:</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-navy-900">
+              <div className="bg-white p-2 rounded-xl border border-amber-100">
+                <span className="text-gray-500 block">Kronshteyn qiyaligi:</span>
+                <strong className="text-navy-950">30° – 35° (Optimal)</strong>
+              </div>
+              <div className="bg-white p-2 rounded-xl border border-amber-100">
+                <span className="text-gray-500 block">Qatorlar oralig'i:</span>
+                <strong className="text-emerald-700">50–120 sm (soya tushmaslik)</strong>
+              </div>
+              <div className="bg-white p-2 rounded-xl border border-amber-100">
+                <span className="text-gray-500 block">Yonma-yon oraliq:</span>
+                <strong className="text-navy-950">2.5 sm (qisqichlar)</strong>
+              </div>
+              <div className="bg-white p-2 rounded-xl border border-amber-100">
+                <span className="text-gray-500 block">Tom chetidan:</span>
+                <strong className="text-navy-950">40 sm (xavfsizlik)</strong>
               </div>
             </div>
           </div>
 
-          {/* 1-QISM: USTA UCHUN MONTAJ SXEMASI */}
-          <div className="space-y-3">
+          {/* USTA UCHUN MONTAJ QATORLARI JADVALI */}
+          <div className="space-y-2">
             <div className="flex items-center gap-2 text-navy-900">
               <Ruler className="w-5 h-5 text-amber-600" />
               <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wide">
-                1. Usta uchun montaj o'lchamlari va karkas sxemasi
+                2. Usta uchun montaj o'lchamlari va oraliqlar
               </h3>
             </div>
-            <p className="text-xs text-navy-700">
-              Usta ushbu jadval asosida tom chetlaridan ruletka bilan o'lchab relslarni qotiradi. Barcha oraliqlarga 2 sm shamol va karkas marjasi kiritilgan.
-            </p>
 
-            <div className="overflow-x-auto rounded-2xl border border-cream-300">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-navy-900 text-white font-bold uppercase text-[10px]">
+            <div className="overflow-x-auto rounded-2xl border border-cream-200">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-cream-100 text-navy-800 uppercase font-bold text-[10px] tracking-wider border-b border-cream-200">
                   <tr>
-                    <th className="px-3 py-2.5">Qator №</th>
+                    <th className="px-3 py-2.5">Qator raqami</th>
                     <th className="px-3 py-2.5">Panellar soni</th>
-                    <th className="px-3 py-2.5">Tepa chetidan (sm)</th>
+                    <th className="px-3 py-2.5">Tom tepasidan (sm)</th>
                     <th className="px-3 py-2.5">Chap chetidan (sm)</th>
                     <th className="px-3 py-2.5">O'ng chetidan (sm)</th>
                     <th className="px-3 py-2.5">Qator quvvati</th>
@@ -254,12 +303,12 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
             </div>
           </div>
 
-          {/* 2-QISM: MIJOZ UCHUN TIJORIY VA IQTISODIY TAKLIF */}
+          {/* 3-QISM: MIJOZ UCHUN TIJORIY VA IQTISODIY TAKLIF */}
           <div className="space-y-3 pt-2">
             <div className="flex items-center gap-2 text-navy-900">
               <TrendingUp className="w-5 h-5 text-emerald-600" />
               <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wide">
-                2. Mijoz uchun texnik va iqtisodiy ko'rsatkichlar
+                3. Mijoz uchun texnik va iqtisodiy ko'rsatkichlar
               </h3>
             </div>
 
@@ -273,7 +322,7 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
                   {metrics.totalCapacityKw} <span className="text-xs font-semibold">kVt</span>
                 </span>
                 <span className="text-[10px] text-gray-500 block mt-0.5">
-                  {metrics.totalPanels} ta panel o'rnatilgan
+                  {metrics.totalPanels} ta panel ({roofsList.length} ta tomda)
                 </span>
               </div>
 
@@ -317,14 +366,14 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
             {/* Narx va Xarajatlar tafsiloti */}
             <div className="bg-white rounded-2xl border border-cream-300 p-4 space-y-2 text-xs">
               <div className="flex justify-between items-center py-1 border-b border-cream-200">
-                <span className="text-navy-700">Panellar va invertor, alyuminiy karkas:</span>
+                <span className="text-navy-700">Panellar, invertor va alyuminiy kronshteyn karkas:</span>
                 <strong className="text-navy-900 font-mono">
                   {metrics.totalEstimatedCostUzs.toLocaleString('uz-UZ')} so'm
                 </strong>
               </div>
               <div className="flex justify-between items-center py-1 border-b border-cream-200">
                 <span className="text-navy-700">O'rnatish va montaj kafolati:</span>
-                <strong className="text-emerald-700 font-semibold">10 yil to'liq kafolat</strong>
+                <strong className="text-emerald-700 font-semibold">10 yil to'liq rasmiy kafolat</strong>
               </div>
               <div className="flex justify-between items-center py-1 border-b border-cream-200">
                 <span className="text-navy-700">Yillik ekologik tejamkorlik (CO2):</span>
@@ -339,7 +388,7 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
             </div>
           </div>
 
-          {/* Muhr va Imzo joyi (Chop etish uchun) */}
+          {/* Muhr va Imzo joyi */}
           <div className="pt-8 border-t border-cream-300 grid grid-cols-2 gap-8 text-xs text-navy-800">
             <div>
               <p className="font-bold">O'rnatuvchi mutaxassis (Usta / Kompaniya):</p>

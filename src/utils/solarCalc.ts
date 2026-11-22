@@ -1,26 +1,23 @@
 import { Roof, PlacedPanel, FinancialSettings, CalculationResult } from '@/types/solar';
 
 /**
- * Tom qiyaligi va kompas azimutiga qarab quyosh samaradorlik foizini hisoblash
+ * Tom qiyaligi, azimuti va kronshteyn qiyaligiga qarab quyosh samaradorlik foizini hisoblash
  * O'zbekiston kengligi (~41° N) uchun kalibrlangan fotovoltaik fizika modeli
  */
-export function calculateEfficiencyScore(pitch: number, azimuth: number): number {
-  // Agar tom mutlaqo tekis bo'lsa (0°), azimut ta'sir qilmaydi (~87% samaradorlik)
-  if (pitch <= 2) {
-    return 88;
-  }
+export function calculateEfficiencyScore(pitch: number, azimuth: number, tiltAngle?: number): number {
+  // Agar tom mutlaqo tekis bo'lsa (0°-5°), lekin panellar kronshteynda o'rnatilgan bo'lsa:
+  const effectivePitch = pitch <= 5 && tiltAngle ? tiltAngle : pitch;
 
   // Optimal burchak O'zbekiston uchun 32° - 35°
   const optimalPitch = 33;
-  const pitchRad = (pitch * Math.PI) / 180;
-  const optimalPitchRad = (optimalPitch * Math.PI) / 180;
+  const pitchRad = (effectivePitch * Math.PI) / 180;
 
   // Janubdan (180°) og'ish burchagi
   const azimuthDeviation = Math.abs(azimuth - 180);
   const azimuthDevRad = (azimuthDeviation * Math.PI) / 180;
 
   // Burchak koeffitsiyenti
-  const pitchFactor = 1 - 0.00025 * Math.pow(pitch - optimalPitch, 2);
+  const pitchFactor = 1 - 0.00025 * Math.pow(effectivePitch - optimalPitch, 2);
 
   // Azimut koeffitsiyenti (qiyalik qancha baland bo'lsa, azimut shuncha muhim)
   const pitchInfluence = Math.sin(pitchRad);
@@ -42,10 +39,8 @@ export function calculateSunPosition(
   time: number,
   season: 'summer' | 'winter' | 'equinox'
 ): { altitudeDeg: number; azimuthDeg: number; intensity: number } {
-  // 12:00 da quyosh eng balandda
-  const hourAngle = (time - 12) * 15; // gradus (-90° 06:00 da, +90° 18:00 da)
+  const hourAngle = (time - 12) * 15;
 
-  // Mavsumiy maksimal balandlik (deklinatsiya)
   let maxAltitude = 72; // Yozda Toshkentda ~72°
   if (season === 'winter') {
     maxAltitude = 26;   // Qishda ~26°
@@ -53,15 +48,9 @@ export function calculateSunPosition(
     maxAltitude = 49;   // Bahor/Kuz ~49°
   }
 
-  // Balandlik (altitude)
   const hourRad = (hourAngle * Math.PI) / 180;
   const altitude = Math.max(0, maxAltitude * Math.cos(hourRad * 0.95));
-
-  // Azimut: ertalab sharqdan (90°), tushda janubdan (180°), kechqurun g'arbdan (270°)
-  // O'zbekistonda quyosh sharqdan janub orqali g'arbga o'tadi
   const azimuth = 180 + hourAngle * 1.1;
-
-  // Nur intensivligi (quyosh chiqishi/botishida past, zenitda 1.0)
   const intensity = Math.max(0, Math.sin((altitude * Math.PI) / 180));
 
   return {
@@ -72,7 +61,7 @@ export function calculateSunPosition(
 }
 
 /**
- * To'liq texnik va moliyaviy smeta hisoblash
+ * Bitta tom bo'yicha texnik va moliyaviy smeta hisoblash
  */
 export function calculateProjectMetrics(
   roof: Roof,
@@ -97,7 +86,7 @@ export function calculateProjectMetrics(
     : 0;
 
   // Unumdorlik koeffitsiyenti
-  const efficiencyScore = calculateEfficiencyScore(roof.pitch, roof.azimuth);
+  const efficiencyScore = calculateEfficiencyScore(roof.pitch, roof.azimuth, roof.tiltAngle);
   const efficiencyRatio = efficiencyScore / 100;
 
   // Tizim samaradorligi (inverter va simlardagi yo'qotishlar ~15%)
@@ -126,7 +115,7 @@ export function calculateProjectMetrics(
     roiMonths = Math.round(rawYears * 12);
   }
 
-  // CO2 tejalishi (tonna/yil) — 1 kVt·soat ~ 0.52 kg CO2
+  // CO2 tejalishi (tonna/yil)
   const co2SavedAnnualTons = Math.round((annualProductionKwh * 0.00052) * 10) / 10;
 
   return {
@@ -145,5 +134,106 @@ export function calculateProjectMetrics(
     roiYears,
     roiMonths,
     co2SavedAnnualTons,
+  };
+}
+
+export interface MultiRoofSummary {
+  combined: CalculationResult;
+  byRoof: Array<{
+    roof: Roof;
+    panels: PlacedPanel[];
+    metrics: CalculationResult;
+  }>;
+}
+
+/**
+ * Ko'p tomli loyihada barcha tomlar bo'yicha jamlangan va alohida hisob-kitob (Multi-Roof Metrics)
+ */
+export function calculateMultiRoofMetrics(
+  roofs: Roof[],
+  allPanels: PlacedPanel[],
+  financial: FinancialSettings
+): MultiRoofSummary {
+  if (!roofs || roofs.length === 0) {
+    const emptyMetrics = calculateProjectMetrics(
+      { id: 'default', name: 'Tom', width: 1200, height: 800, pitch: 30, azimuth: 180, tiltAngle: 30 },
+      [],
+      financial
+    );
+    return { combined: emptyMetrics, byRoof: [] };
+  }
+
+  const byRoof = roofs.map((roof, idx) => {
+    // Agar panelda roofId bo'lsa, shu tomga mos kelishi kerak; bo'lmasa 1-tomga biriktiriladi
+    const panelsForRoof = allPanels.filter((p) => {
+      if (p.roofId) return p.roofId === roof.id;
+      return idx === 0;
+    });
+
+    const metrics = calculateProjectMetrics(roof, panelsForRoof, financial);
+    return {
+      roof,
+      panels: panelsForRoof,
+      metrics,
+    };
+  });
+
+  // Barcha tomlar bo'yicha jamlash (Aggregate)
+  const totalPanels = allPanels.length;
+  const totalCapacityKw = Math.round(byRoof.reduce((sum, item) => sum + item.metrics.totalCapacityKw, 0) * 100) / 100;
+  const totalWatt = allPanels.reduce((sum, p) => sum + (p.power || 0), 0);
+  const roofAreaSqM = Math.round(byRoof.reduce((sum, item) => sum + item.metrics.roofAreaSqM, 0) * 10) / 10;
+  const panelsAreaSqM = Math.round(byRoof.reduce((sum, item) => sum + item.metrics.panelsAreaSqM, 0) * 10) / 10;
+  const roofCoveragePercent = roofAreaSqM > 0 ? Math.min(100, Math.round((panelsAreaSqM / roofAreaSqM) * 100)) : 0;
+
+  const dailyProductionKwh = Math.round(byRoof.reduce((sum, item) => sum + item.metrics.dailyProductionKwh, 0) * 10) / 10;
+  const monthlyProductionKwh = Math.round(dailyProductionKwh * 30.5 * 10) / 10;
+  const annualProductionKwh = Math.round(dailyProductionKwh * 365);
+
+  const totalEstimatedCostUzs = Math.round(totalWatt * financial.systemCostPerWatt);
+  const monthlySavingsUzs = Math.round(monthlyProductionKwh * financial.electricityPricePerKwh);
+  const annualSavingsUzs = Math.round(annualProductionKwh * financial.electricityPricePerKwh);
+
+  let roiYears = 0;
+  let roiMonths = 0;
+  if (annualSavingsUzs > 0) {
+    const rawYears = totalEstimatedCostUzs / annualSavingsUzs;
+    roiYears = Math.round(rawYears * 10) / 10;
+    roiMonths = Math.round(rawYears * 12);
+  }
+
+  const co2SavedAnnualTons = Math.round((annualProductionKwh * 0.00052) * 10) / 10;
+
+  // O'rtacha tortilgan unumdorlik foizi
+  let weightedEffSum = 0;
+  let totalPwr = 0;
+  byRoof.forEach((item) => {
+    const pwr = item.panels.reduce((s, p) => s + p.power, 0);
+    weightedEffSum += item.metrics.efficiencyScore * pwr;
+    totalPwr += pwr;
+  });
+  const efficiencyScore = totalPwr > 0 ? Math.round((weightedEffSum / totalPwr) * 10) / 10 : 88;
+
+  const combined: CalculationResult = {
+    totalPanels,
+    totalCapacityKw,
+    roofAreaSqM,
+    panelsAreaSqM,
+    roofCoveragePercent,
+    efficiencyScore,
+    dailyProductionKwh,
+    monthlyProductionKwh,
+    annualProductionKwh,
+    totalEstimatedCostUzs,
+    monthlySavingsUzs,
+    annualSavingsUzs,
+    roiYears,
+    roiMonths,
+    co2SavedAnnualTons,
+  };
+
+  return {
+    combined,
+    byRoof,
   };
 }

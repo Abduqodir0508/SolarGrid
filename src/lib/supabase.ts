@@ -138,10 +138,12 @@ export interface ProDetails {
   isExpiringSoon: boolean;
   isExpired: boolean;
   monthsCount: number;
+  tokens?: number;
 }
 
 /**
  * Foydalanuvchi PRO statusi va muddatini to'liq tekshirish
+ * Supabase auth metadata va profiles jadvalidan sinxron tekshiradi
  * Muddat o'tgan bo'lsa avtomatik is_pro = false qilinadi!
  */
 export async function getUserProDetails(userId?: string): Promise<ProDetails> {
@@ -152,6 +154,7 @@ export async function getUserProDetails(userId?: string): Promise<ProDetails> {
     isExpiringSoon: false,
     isExpired: false,
     monthsCount: 0,
+    tokens: 0,
   };
 
   if (typeof window === 'undefined' || !userId) return defaultRes;
@@ -161,13 +164,32 @@ export async function getUserProDetails(userId?: string): Promise<ProDetails> {
     if (!user || user.id !== userId) return defaultRes;
 
     const metadata = user.user_metadata || {};
-    const rawIsPro = !!metadata.is_pro;
-    const expiresAtStr = metadata.pro_expires_at || null;
-    const monthsCount = Number(metadata.pro_months_count || 0);
+    let rawIsPro = !!metadata.is_pro;
+    let expiresAtStr = metadata.pro_expires_at || null;
+    let monthsCount = Number(metadata.pro_months_count || 0);
+    let tokens = Number(metadata.pro_tokens || (rawIsPro ? 1000 : 0));
+
+    // Supabase profiles jadvali mavjud bo'lsa tekshirish
+    try {
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('is_pro, pro_expires_at, pro_months_count, pro_tokens')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (profile) {
+        if (profile.is_pro !== undefined) rawIsPro = !!profile.is_pro;
+        if (profile.pro_expires_at) expiresAtStr = profile.pro_expires_at;
+        if (profile.pro_months_count) monthsCount = Number(profile.pro_months_count);
+        if (profile.pro_tokens) tokens = Number(profile.pro_tokens);
+      }
+    } catch (e) {
+      // profiles jadvali bo'lmasa metadata asos bo'ladi
+    }
 
     if (!rawIsPro) {
       localStorage.setItem(`solargrid_pro_user_${userId}`, 'false');
-      return { ...defaultRes, monthsCount };
+      return { ...defaultRes, monthsCount, tokens };
     }
 
     if (expiresAtStr) {
@@ -182,6 +204,10 @@ export async function getUserProDetails(userId?: string): Promise<ProDetails> {
           data: { is_pro: false },
         }).catch(() => {});
 
+        try {
+          supabase.from('profiles').update({ is_pro: false }).eq('id', userId).then(() => {});
+        } catch (e) {}
+
         return {
           isPro: false,
           expiresAt: expiresAtStr,
@@ -189,6 +215,7 @@ export async function getUserProDetails(userId?: string): Promise<ProDetails> {
           isExpiringSoon: false,
           isExpired: true,
           monthsCount,
+          tokens: 0,
         };
       }
 
@@ -206,6 +233,7 @@ export async function getUserProDetails(userId?: string): Promise<ProDetails> {
         isExpiringSoon,
         isExpired: false,
         monthsCount,
+        tokens,
       };
     }
 
@@ -218,6 +246,7 @@ export async function getUserProDetails(userId?: string): Promise<ProDetails> {
       isExpiringSoon: false,
       isExpired: false,
       monthsCount,
+      tokens,
     };
   } catch (err) {
     console.warn('Pro tafsilotlarini olishda ogohlantirish:', err);
@@ -227,8 +256,6 @@ export async function getUserProDetails(userId?: string): Promise<ProDetails> {
 
 /**
  * Foydalanuvchi PRO statusini tekshirish
- * Faqat tizimga kirgan aniq foydalanuvchi ID si bo'yicha ishlaydi.
- * Muddat o'tgan bo'lsa qat'iy false qaytaradi!
  */
 export async function getUserProStatus(userId?: string): Promise<boolean> {
   if (typeof window === 'undefined' || !userId) return false;
@@ -238,7 +265,7 @@ export async function getUserProStatus(userId?: string): Promise<boolean> {
 
 /**
  * PRO statusini faollashtirish
- * Faqatgina tizimga kirgan haqiqiy foydalanuvchiga biriktiriladi!
+ * Muddat 30 kunga belgilanadi, tokenlar to'ldiriladi va Supabase bazasiga saqlanadi
  */
 export async function activateProStatus(
   userId?: string,
@@ -251,12 +278,22 @@ export async function activateProStatus(
     const userProKey = `solargrid_pro_user_${userId}`;
     localStorage.setItem(userProKey, 'true');
 
-    // Supabase auth metadatasiga PRO statusni yozish
+    // 30 kunlik muddat hisoblash
+    const expiresDate = new Date();
+    expiresDate.setDate(expiresDate.getDate() + 30);
+    const expiresAtStr = expiresDate.toISOString();
+
     const { data: { user } } = await supabase.auth.getUser();
+    const currentMonths = Number(user?.user_metadata?.pro_months_count || 0) + 1;
+
+    // Supabase auth metadatasiga yozish
     if (user && user.id === userId) {
       const { data: updated } = await supabase.auth.updateUser({
         data: {
           is_pro: true,
+          pro_expires_at: expiresAtStr,
+          pro_months_count: currentMonths,
+          pro_tokens: 1000,
           pro_activated_at: new Date().toISOString(),
           payment_ref: referenceCode || 'UZCARD_ACTIVATION',
           payment_method: paymentMethod || 'uzcard',
@@ -268,6 +305,20 @@ export async function activateProStatus(
       }
     }
 
+    // Supabase profiles jadvaliga ham sinxron saqlash
+    try {
+      await supabase.from('profiles').upsert({
+        id: userId,
+        is_pro: true,
+        pro_expires_at: expiresAtStr,
+        pro_months_count: currentMonths,
+        pro_tokens: 1000,
+        updated_at: new Date().toISOString(),
+      });
+    } catch (dbErr) {
+      console.warn('Profiles jadvaliga yozishda eslatma:', dbErr);
+    }
+
     return true;
   } catch (err) {
     console.error('PRO aktivlashtirishda xatolik:', err);
@@ -276,7 +327,7 @@ export async function activateProStatus(
 }
 
 /**
- * Loyihalarni Supabase bulut bazasiga sinxronizatsiya qilish
+ * Loyihalarni Supabase bulut bazasiga sinxronizatsiya qilish (Multi-Roof qo'llab-quvvatlanadi)
  */
 export async function syncProjectsToCloud(userId: string, projects: ProjectData[]): Promise<boolean> {
   if (!userId || !projects || projects.length === 0) return false;
@@ -289,6 +340,8 @@ export async function syncProjectsToCloud(userId: string, projects: ProjectData[
       client_name: p.clientName,
       address: p.address || '',
       roof_data: p.roof,
+      roofs_data: p.roofs || [p.roof],
+      active_roof_id: p.activeRoofId || p.roof?.id,
       panels_data: p.panels,
       financial_data: p.financialSettings,
       updated_at: p.updatedAt || new Date().toISOString(),
@@ -307,8 +360,41 @@ export async function syncProjectsToCloud(userId: string, projects: ProjectData[
 }
 
 /**
- * Loyihalarni Supabase bulut bazasidan yuklash
+ * Loyihalarni Supabase bulut bazasidan yuklash (Multi-Roof tiklanadi)
  */
+export function ensureProjectRoofsFromData(item: any): ProjectData {
+  const rawRoofs = item.roofs_data || (item.roof_data ? [item.roof_data] : []);
+  const roofs = rawRoofs.length > 0 ? rawRoofs : [{
+    id: 'roof-1',
+    name: '1-Tom (Janub)',
+    width: 1200,
+    height: 800,
+    pitch: 32,
+    azimuth: 180,
+    tiltAngle: 30,
+    material: 'metal_sheet',
+  }];
+
+  const activeRoofId = item.active_roof_id || roofs[0].id;
+  const activeRoof = roofs.find((r: any) => r.id === activeRoofId) || roofs[0];
+
+  return {
+    id: item.id,
+    version: '1.0',
+    projectName: item.project_name || 'Loyiha',
+    clientName: item.client_name || 'Mijoz',
+    clientPhone: item.client_phone || '',
+    address: item.address || '',
+    roof: activeRoof,
+    roofs,
+    activeRoofId,
+    panels: item.panels_data || [],
+    financialSettings: item.financial_data,
+    createdAt: item.created_at || new Date().toISOString(),
+    updatedAt: item.updated_at || new Date().toISOString(),
+  };
+}
+
 export async function fetchProjectsFromCloud(userId: string): Promise<ProjectData[] | null> {
   if (!userId) return null;
 
@@ -321,19 +407,7 @@ export async function fetchProjectsFromCloud(userId: string): Promise<ProjectDat
 
     if (error || !data || data.length === 0) return null;
 
-    return data.map((item: any) => ({
-      id: item.id,
-      version: '1.0',
-      projectName: item.project_name || 'Loyiha',
-      clientName: item.client_name || 'Mijoz',
-      clientPhone: item.client_phone || '',
-      address: item.address || '',
-      roof: item.roof_data,
-      panels: item.panels_data || [],
-      financialSettings: item.financial_data,
-      createdAt: item.created_at || new Date().toISOString(),
-      updatedAt: item.updated_at || new Date().toISOString(),
-    }));
+    return data.map((item: any) => ensureProjectRoofsFromData(item));
   } catch (err) {
     console.warn('Bulutdan loyihalarni olishda xatolik:', err);
     return null;

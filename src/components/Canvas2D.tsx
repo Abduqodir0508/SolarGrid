@@ -386,14 +386,20 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       ctx.stroke();
     }
 
-    // 5. 20 sm xavfsizlik chegarasi
-    const margin = 20;
+    // 5. 40 sm xavfsizlik chegarasi (30-50 sm standart)
+    const margin = 40;
     if (roofW > margin * 2 && roofH > margin * 2) {
-      ctx.strokeStyle = '#CBD5E1';
-      ctx.lineWidth = 1 / scale;
-      ctx.setLineDash([6 / scale, 6 / scale]);
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 1.2 / scale;
+      ctx.setLineDash([8 / scale, 6 / scale]);
       ctx.strokeRect(margin, margin, roofW - margin * 2, roofH - margin * 2);
       ctx.setLineDash([]);
+
+      ctx.fillStyle = '#64748B';
+      ctx.font = `bold ${Math.max(9, 10 / scale)}px sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText('40 sm xavfsizlik chegarasi', margin + 6 / scale, margin + 4 / scale);
     }
 
     // 6. Tom chegarasi
@@ -462,6 +468,18 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         ctx.lineWidth = 1.5 / scale;
       }
       ctx.strokeRect(0, 0, p.width, p.height);
+
+      // Kronshteyn (tirgak) ko'tarilish relsi va qiyalik burchagi ko'rsatkichi
+      if (isValid) {
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.4)';
+        ctx.fillRect(1 / scale, 1 / scale, p.width - 2 / scale, 6 / scale);
+
+        ctx.font = `bold ${Math.max(7, 8.5 / scale)}px sans-serif`;
+        ctx.fillStyle = '#F59E0B';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(`📐${roof.tiltAngle || 30}°`, p.width - 3 / scale, p.height - 3 / scale);
+      }
 
       // Panel matni
       ctx.fillStyle = '#FFFFFF';
@@ -617,25 +635,29 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     >
       <canvas ref={canvasRef} className="w-full h-full block" />
 
-      {/* Kompas nishoni */}
-      <div className="absolute top-4 left-4 z-20 flex items-center gap-2 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-xl border border-cream-200 shadow-sm text-xs font-semibold text-navy-800 pointer-events-none">
+      {/* Kompas va Tom ma'lumotlari nishoni */}
+      <div className="absolute top-4 left-4 z-20 flex flex-wrap items-center gap-2 bg-white/95 dark:bg-navy-900/95 backdrop-blur-md px-3 py-1.5 rounded-xl border border-cream-200 dark:border-navy-700 shadow-sm text-xs font-semibold text-navy-800 dark:text-cream-200 pointer-events-none">
+        <span className="font-bold text-amber-600 dark:text-amber-400">🏠 {roof.name || 'Tom'}</span>
+        <span className="text-gray-300 dark:text-navy-700">|</span>
         <Compass
-          className="w-4 h-4 text-amber-500 transition-transform duration-300"
+          className="w-4 h-4 text-amber-500 transition-transform duration-300 inline"
           style={{ transform: `rotate(${roof.azimuth}deg)` }}
         />
         <span>
           {roof.azimuth === 180
-            ? 'Janub (180°)'
+            ? 'Janub'
             : roof.azimuth === 90
-            ? 'Sharq (90°)'
+            ? 'Sharq'
             : roof.azimuth === 270
-            ? 'G\'arb (270°)'
+            ? 'G\'arb'
             : roof.azimuth === 0
-            ? 'Shimol (0°)'
+            ? 'Shimol'
             : `${roof.azimuth}°`}
         </span>
-        <span className="text-gray-300">|</span>
-        <span className="text-navy-700">Qiyalik: {roof.pitch}°</span>
+        <span className="text-gray-300 dark:text-navy-700">|</span>
+        <span>Tom: {roof.pitch}°</span>
+        <span className="text-gray-300 dark:text-navy-700">|</span>
+        <span className="text-amber-600 dark:text-amber-400 font-bold">Kronshteyn: {roof.tiltAngle || 30}°</span>
       </div>
 
       {/* Ogohlantirish xabari */}

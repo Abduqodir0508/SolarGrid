@@ -1,8 +1,90 @@
 import { PlacedPanel, Roof, RulerMeasurement } from '@/types/solar';
 
-export const MOUNTING_GAP_CM = 2; // Karkas va shamol uchun avtomatik 2 sm masofa
-export const ROOF_SAFETY_MARGIN_CM = 20; // Tom chetlaridan tavsiya qilingan 20 sm masofa
-export const SNAP_THRESHOLD_CM = 15; // Magnitdek tortishish masofasi (sm)
+// Quyosh tizimining fizik va montaj standartlari (O'zbekiston iqlimiga moslangan):
+export const COLUMN_GAP_CM = 2.5;       // Yonma-yon panellar orasida: 2–3 sm (qisqichlar va issiqlik kengayishi uchun)
+export const MOUNTING_GAP_CM = 2.5;     // Orqaga moslik uchun
+export const ROOF_SAFETY_MARGIN_CM = 40;// Tomning barcha chetlaridan: 30–50 sm (standart 40 sm) xavfsizlik masofasi
+export const SNAP_THRESHOLD_CM = 15;    // Magnitdek tortishish masofasi (sm)
+export const DEFAULT_TILT_ANGLE = 30;   // Optimal qiyalik 30°–35°
+
+/**
+ * Optimal qatorlar orasidagi masofani hisoblash (inter-row shading prevention)
+ * Bir panel ikkinchisiga soya tushirmasligi uchun qiyalik burchagiga qarab 50–120 sm (0.5–1.2 m) oralig'i
+ */
+export function calculateOptimalRowSpacing(tiltAngle: number = 30, panelHeight: number = 227.8): number {
+  // Qishki quyosh O'zbekistonda eng past burchakda (~26° dekabr peshinida)
+  const winterSunAltitudeRad = (26 * Math.PI) / 180;
+  const tiltRad = (Math.max(15, Math.min(45, tiltAngle)) * Math.PI) / 180;
+
+  // Panelning vertikal ko'tarilish balandligi
+  const verticalHeight = panelHeight * Math.sin(tiltRad);
+
+  // Soya uzunligi = verticalHeight / tan(winterSunAltitude)
+  const shadowDist = verticalHeight / Math.tan(winterSunAltitudeRad);
+
+  // Haqiqiy qatorlar oraliq masofasi: 50 sm dan 120 sm gacha qat'iy chegaralash
+  const spacing = Math.round(shadowDist * 0.72);
+  return Math.max(50, Math.min(120, spacing));
+}
+
+/**
+ * Tom qiyaligi bo'yicha tavsiyalar va ogohlantirishlar
+ * Agar tom juda tik bo'lsa (masalan 45°-60°), foydalanuvchiga ogohlantirish beradi
+ */
+export function getRoofSteepnessWarning(pitch: number): { isSteep: boolean; isFlat: boolean; message: string | null } {
+  if (pitch >= 45) {
+    return {
+      isSteep: true,
+      isFlat: false,
+      message: `⚠️ Diqqat: Tom qiyaligi juda tik (${pitch}°). 45° dan yuqori tomlarga quyosh panellari o'rnatish noqulay, shamol yuki xavfli va quyosh samaradorligi pasayadi. O'zbekiston uchun optimal qiyalik: 30°–35°.`,
+    };
+  }
+  if (pitch <= 5) {
+    return {
+      isSteep: false,
+      isFlat: true,
+      message: `ℹ️ Tom tekis (${pitch}°). Quyosh panellarini suv to'planib qolmasligi va o'zini tozalashi uchun maxsus kronshteynlarda kamida 20°–30° qiyalik bilan o'rnatish shart.`,
+    };
+  }
+  return {
+    isSteep: false,
+    isFlat: false,
+    message: null,
+  };
+}
+
+/**
+ * Kiritilgan tom o'lchamiga santimetr/metrdagi aniq bo'shliqlarni (margin 40 sm, col 2.5 sm, row 50-120 sm)
+ * ayirib tashlab, real panel sig'imini aniq hisoblash
+ */
+export function calculateMaxPanelCapacity(
+  roof: Roof,
+  spec: { width: number; height: number },
+  rotation: 0 | 90 = 0,
+  tiltAngle: number = 30
+): { maxCols: number; maxRows: number; totalCapacity: number; rowSpacingCm: number; colSpacingCm: number; marginCm: number } {
+  const panelW = rotation === 0 ? spec.width : spec.height;
+  const panelH = rotation === 0 ? spec.height : spec.width;
+  const colSpacing = COLUMN_GAP_CM; // 2.5 sm
+  const rowSpacing = calculateOptimalRowSpacing(tiltAngle || roof.tiltAngle || 30, panelH); // 50-120 sm
+  const margin = ROOF_SAFETY_MARGIN_CM; // 40 sm
+
+  const availW = Math.max(0, roof.width - 2 * margin);
+  const availH = Math.max(0, roof.height - 2 * margin);
+
+  const maxCols = Math.max(0, Math.floor((availW + colSpacing) / (panelW + colSpacing)));
+  const maxRows = Math.max(0, Math.floor((availH + rowSpacing) / (panelH + rowSpacing)));
+  const totalCapacity = maxCols * maxRows;
+
+  return {
+    maxCols,
+    maxRows,
+    totalCapacity,
+    rowSpacingCm: rowSpacing,
+    colSpacingCm: colSpacing,
+    marginCm: margin,
+  };
+}
 
 /**
  * Panel tom ichidami va boshqa panellar bilan to'qnashyaptimi tekshirish
@@ -146,19 +228,18 @@ export function calculateNextPanelPlacement(
 ): { x: number; y: number } {
   const panelW = spec.width;
   const panelH = spec.height;
-  const gap = MOUNTING_GAP_CM; // 2 sm
-  const margin = ROOF_SAFETY_MARGIN_CM; // 20 sm xavfsizlik cheti
+  const colGap = COLUMN_GAP_CM; // 2.5 sm (yonma-yon 2-3 sm)
+  const rowGap = calculateOptimalRowSpacing(roof.tiltAngle || 30, panelH); // 50-120 sm (soya tushmaslik uchun)
+  const margin = ROOF_SAFETY_MARGIN_CM; // 40 sm (tom chetlaridan 30-50 sm)
 
   // 1. Agar tomda hali panel bo'lmasa:
   // Panelni tomning tepa qismi yoki markaziga, gorizontal bo'yicha markazlashtirib joylashtirish
   if (existingPanels.length === 0) {
     const startX = Math.max(margin, Math.round(((roof.width - panelW) / 2) * 10) / 10);
-    // Tepa qismda optimal oraliq (30 sm dan 80 sm gacha, tom balandligining ~15% qismi)
     const optimalTopY = Math.max(
-      margin + 10,
-      Math.min(80, Math.round((roof.height - panelH) * 0.15))
+      margin,
+      Math.min(margin + 20, Math.round((roof.height - panelH) * 0.15))
     );
-    // Agar tom kichik bo'lsa, sof vertikal markaz
     const startY =
       roof.height - panelH - margin < optimalTopY
         ? Math.max(margin, Math.round(((roof.height - panelH) / 2) * 10) / 10)
@@ -170,8 +251,8 @@ export function calculateNextPanelPlacement(
   // 2. Agar panellar mavjud bo'lsa:
   const last = existingPanels[existingPanels.length - 1];
 
-  // A) Oxirgi panelning O'NG tomoniga qo'shib ko'rish (o'sha qator davomi)
-  const candidateRightX = Math.round((last.x + last.width + gap) * 10) / 10;
+  // A) Oxirgi panelning O'NG tomoniga qo'shib ko'rish (o'sha qator davomi: 2.5 sm oraliq)
+  const candidateRightX = Math.round((last.x + last.width + colGap) * 10) / 10;
   const candidateRightY = last.y;
 
   if (candidateRightX + panelW <= roof.width - margin) {
@@ -192,15 +273,14 @@ export function calculateNextPanelPlacement(
     }
   }
 
-  // B) O'ng tomonga sig'madi: keyingi qatorni PASTGA tushirish
-  // Qatorning eng chap boshlanish nuqtasini topish
-  const currentRowPanels = existingPanels.filter((p) => Math.abs(p.y - last.y) < 20);
+  // B) O'ng tomonga sig'madi: keyingi qatorni PASTGA tushirish (50-120 sm oraliq)
+  const currentRowPanels = existingPanels.filter((p) => Math.abs(p.y - last.y) < 30);
   const minRowX =
     currentRowPanels.length > 0
       ? Math.min(...currentRowPanels.map((p) => p.x))
       : Math.max(margin, Math.round(((roof.width - panelW) / 2) * 10) / 10);
 
-  const candidateNextRowY = Math.round((last.y + last.height + gap) * 10) / 10;
+  const candidateNextRowY = Math.round((last.y + last.height + rowGap) * 10) / 10;
 
   if (candidateNextRowY + panelH <= roof.height - margin) {
     const candidateNextRow: PlacedPanel = {
@@ -221,8 +301,8 @@ export function calculateNextPanelPlacement(
   }
 
   // C) Chap tomondagi bo'shliqni tekshirish
-  if (minRowX - gap - panelW >= margin) {
-    const candidateLeftX = Math.round((minRowX - gap - panelW) * 10) / 10;
+  if (minRowX - colGap - panelW >= margin) {
+    const candidateLeftX = Math.round((minRowX - colGap - panelW) * 10) / 10;
     const candidateLeft: PlacedPanel = {
       id: 'candidate-left',
       specId: spec.id,
@@ -241,9 +321,8 @@ export function calculateNextPanelPlacement(
   }
 
   // D) Agar oddiy qator davomi to'lgan bo'lsa: Tom ustidagi birinchi bo'sh joyni skanerlash
-  // Tepadan pastga, chapdan o'ngga qarab qidirish
-  const stepX = panelW + gap;
-  const stepY = panelH + gap;
+  const stepX = panelW + colGap;
+  const stepY = panelH + rowGap;
 
   for (let y = margin; y + panelH <= roof.height - margin; y += stepY) {
     for (let x = margin; x + panelW <= roof.width - margin; x += stepX) {
@@ -328,19 +407,21 @@ export function applyMagneticSnap(
     snappedY = true;
   }
 
-  // 3. Boshqa panellarga snap (2 sm montaj oraliq masofasi bilan)
+  // 3. Boshqa panellarga snap (Gorizontal: 2.5 sm, Vertikal: 50-120 sm soya oralig'i)
+  const optimalRowGap = calculateOptimalRowSpacing(roof.tiltAngle || 30, panelHeight);
+
   for (const other of otherPanels) {
     if (other.id === activePanelId) continue;
 
-    // Gorizontal qo'shnichilik:
+    // Gorizontal qo'shnichilik (yonma-yon 2.5 sm):
     // O'ng tomondan yopishish (other o'ngida)
-    if (Math.abs(newX - (other.x + other.width + MOUNTING_GAP_CM)) < SNAP_THRESHOLD_CM) {
-      newX = other.x + other.width + MOUNTING_GAP_CM;
+    if (Math.abs(newX - (other.x + other.width + COLUMN_GAP_CM)) < SNAP_THRESHOLD_CM) {
+      newX = other.x + other.width + COLUMN_GAP_CM;
       snappedX = true;
     }
     // Chap tomondan yopishish (other chapida)
-    else if (Math.abs(newX + panelWidth + MOUNTING_GAP_CM - other.x) < SNAP_THRESHOLD_CM) {
-      newX = other.x - panelWidth - MOUNTING_GAP_CM;
+    else if (Math.abs(newX + panelWidth + COLUMN_GAP_CM - other.x) < SNAP_THRESHOLD_CM) {
+      newX = other.x - panelWidth - COLUMN_GAP_CM;
       snappedX = true;
     }
     // Gorizontal qatorda bir xil X ga tekislash
@@ -349,15 +430,15 @@ export function applyMagneticSnap(
       snappedX = true;
     }
 
-    // Vertikal qo'shnichilik:
+    // Vertikal qo'shnichilik (qatorlar oralig'i: 50 - 120 sm):
     // Pastdan yopishish (other pastida)
-    if (Math.abs(newY - (other.y + other.height + MOUNTING_GAP_CM)) < SNAP_THRESHOLD_CM) {
-      newY = other.y + other.height + MOUNTING_GAP_CM;
+    if (Math.abs(newY - (other.y + other.height + optimalRowGap)) < SNAP_THRESHOLD_CM) {
+      newY = other.y + other.height + optimalRowGap;
       snappedY = true;
     }
     // Tepadan yopishish (other tepasida)
-    else if (Math.abs(newY + panelHeight + MOUNTING_GAP_CM - other.y) < SNAP_THRESHOLD_CM) {
-      newY = other.y - panelHeight - MOUNTING_GAP_CM;
+    else if (Math.abs(newY + panelHeight + optimalRowGap - other.y) < SNAP_THRESHOLD_CM) {
+      newY = other.y - panelHeight - optimalRowGap;
       snappedY = true;
     }
     // Vertikal qatorda bir xil Y ga tekislash

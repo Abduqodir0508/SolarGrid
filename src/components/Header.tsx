@@ -36,6 +36,7 @@ interface HeaderProps {
   onReset: () => void;
   panelsCount: number;
   totalCapacityKw: number;
+  roofsCount?: number;
   isCopied: boolean;
   isSaved?: boolean;
   isPro?: boolean;
@@ -58,6 +59,7 @@ export const Header: React.FC<HeaderProps> = ({
   onReset,
   panelsCount,
   totalCapacityKw,
+  roofsCount,
   isCopied,
   isSaved = true,
   isPro = false,
@@ -151,7 +153,7 @@ export const Header: React.FC<HeaderProps> = ({
 
               <span className="text-gray-300 dark:text-navy-700">|</span>
               <span className="font-semibold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 rounded text-[11px] whitespace-nowrap border border-amber-200/50 dark:border-amber-800/40">
-                {panelsCount} ta panel ({totalCapacityKw} kVt)
+                {panelsCount} ta panel ({totalCapacityKw} kVt) {roofsCount && roofsCount > 1 ? `• ${roofsCount} ta tom` : ''}
               </span>
 
               {isSaved && (

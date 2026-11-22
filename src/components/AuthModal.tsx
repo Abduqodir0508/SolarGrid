@@ -16,6 +16,7 @@ import {
   Sparkles,
   ShieldAlert,
   Loader2,
+  Send,
 } from 'lucide-react';
 
 interface AuthModalProps {
@@ -42,101 +43,111 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [showResendBtn, setShowResendBtn] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
+  // Qat'iy email formati tekshiruvi (@ va domen)
+  const isValidEmail = (emailStr: string) => {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailStr);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
-    setLoading(true);
+    setShowResendBtn(false);
 
     const cleanEmail = email.trim().toLowerCase();
 
+    // 1. Validatsiyalar (O'zbek tilida)
+    if (!cleanEmail || !isValidEmail(cleanEmail)) {
+      setErrorMsg('Iltimos, to\'g\'ri formatdagi elektron pochta manzilini kiriting (masalan: foydalanuvchi@gmail.com)');
+      return;
+    }
+
+    if (!password || password.length < 6) {
+      setErrorMsg('Parol kamida 6 ta belgidan iborat bo\'lishi kerak');
+      return;
+    }
+
+    setLoading(true);
+
     try {
       if (mode === 'signup') {
-        if (password.length < 6) {
-          setErrorMsg('Parol kamida 6 ta belgidan iborat bo\'lishi kerak');
+        const cleanName = fullName.trim();
+        if (!cleanName) {
+          setErrorMsg('Iltimos, to\'liq ismingizni kiriting');
           setLoading(false);
           return;
         }
 
-        // Server orqali auto-confirm qilib foydalanuvchi yaratish
-        const regRes = await fetch('/api/auth/register', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: cleanEmail,
-            password,
-            fullName: fullName.trim() || 'Foydalanuvchi',
-          }),
+        // To'g'ridan-to'g'ri Supabase Client orqali xavfsiz ro'yxatdan o'tish
+        // (Serverdagi "Bearer token" xatosini butunlay bartaraf etadi)
+        const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password,
+          options: {
+            data: {
+              full_name: cleanName,
+              is_pro: false,
+            },
+          },
         });
 
-        const regData = await regRes.json();
-
-        if (!regRes.ok) {
-          if (regData.alreadyExists) {
-            setErrorMsg(regData.error);
+        if (signUpError) {
+          const errLower = signUpError.message.toLowerCase();
+          if (
+            errLower.includes('already registered') ||
+            errLower.includes('already exists') ||
+            errLower.includes('duplicate')
+          ) {
+            setErrorMsg('Ushbu email bilan akkaunt allaqachon ro\'yxatdan o\'tgan. Iltimos, "Kirish" bo\'limidan kiring.');
             setMode('signin');
             setLoading(false);
             return;
           }
-          throw new Error(regData.error || 'Ro\'yxatdan o\'tishda xatolik yuz berdi');
+          throw signUpError;
         }
 
-        // Auto-login (Registratsiyadan so'ng darhol tizimga kirish)
-        const { data: signinData, error: signinError } = await supabase.auth.signInWithPassword({
-          email: cleanEmail,
-          password,
-        });
-
-        if (signinError) {
-          // Agar kutilmaganda signin da xatolik bo'lsa
-          throw signinError;
-        }
-
-        if (signinData.user) {
-          saveStoredUserSession(signinData.user);
+        // Agar Supabase darhol sessiya qaytargan bo'lsa (email confirmation off)
+        if (signUpData?.session && signUpData.user) {
+          saveStoredUserSession(signUpData.user);
           setSuccessMsg('Muvaffaqiyatli ro\'yxatdan o\'tdingiz! Xush kelibsiz.');
-          onAuthSuccess(signinData.user);
+          onAuthSuccess(signUpData.user);
           setTimeout(() => {
             onClose();
           }, 800);
+          return;
+        }
+
+        // Agar email tasdiqlash yoqilgan bo'lsa
+        if (signUpData?.user) {
+          setSuccessMsg(
+            `Ajoyib! Ro'yxatdan o'tdingiz. Tasdiqlash xati ${cleanEmail} manziliga yuborildi. Iltimos, pochtangizni ochib havolani bosing.`
+          );
+          setShowResendBtn(true);
         }
       } else {
         // Tizimga kirish (Login)
-        let { data, error } = await supabase.auth.signInWithPassword({
+        const { data, error } = await supabase.auth.signInWithPassword({
           email: cleanEmail,
           password,
         });
 
-        // Agar "Email not confirmed" xatoligi bo'lsa, server orqali darhol tasdiqlab qayta kiramiz
-        if (error && error.message.toLowerCase().includes('email not confirmed')) {
-          try {
-            await fetch('/api/auth/confirm-email', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ email: cleanEmail }),
-            });
-
-            // Qaytadan kirishga urinish
-            const retry = await supabase.auth.signInWithPassword({
-              email: cleanEmail,
-              password,
-            });
-            data = retry.data;
-            error = retry.error;
-          } catch (confirmErr) {
-            console.warn('Avto-tasdiqlashda xato:', confirmErr);
-          }
-        }
-
         if (error) {
-          if (
-            error.message.includes('Invalid login credentials') ||
-            error.message.includes('invalid_grant')
+          const errLower = error.message.toLowerCase();
+          if (errLower.includes('email not confirmed')) {
+            setErrorMsg(
+              '⚠️ Elektron pochtangiz hali tasdiqlanmagan. Iltimos, pochtangizdagi xat orqali havolani bosing yoki quyidagi tugma orqali yangi xat oling.'
+            );
+            setShowResendBtn(true);
+          } else if (
+            errLower.includes('invalid login credentials') ||
+            errLower.includes('invalid_grant')
           ) {
             setErrorMsg('Email yoki parol noto\'g\'ri kiritildi');
           } else {
@@ -148,13 +159,40 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           onAuthSuccess(data.user);
           setTimeout(() => {
             onClose();
-          }, 800);
+          }, 700);
         }
       }
     } catch (err: any) {
       setErrorMsg(err.message || 'Xatolik yuz berdi. Iltimos qaytadan urinib ko\'ring.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Tasdiqlash xatini qayta yuborish (Resend Confirmation Email)
+  const handleResendConfirmation = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !isValidEmail(cleanEmail)) {
+      setErrorMsg('Iltimos, pochtangizni kiriting');
+      return;
+    }
+
+    setResending(true);
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: cleanEmail,
+      });
+
+      if (error) {
+        setErrorMsg(`Xat yuborishda xatolik: ${error.message}`);
+      } else {
+        setSuccessMsg(`Tasdiqlash xati ${cleanEmail} manziliga qaytadan yuborildi! Pochtanggizni tekshiring.`);
+      }
+    } catch (e: any) {
+      setErrorMsg(e.message || 'Xat yuborishda xatolik yuz berdi');
+    } finally {
+      setResending(false);
     }
   };
 
@@ -257,6 +295,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   setMode('signin');
                   setErrorMsg(null);
                   setSuccessMsg(null);
+                  setShowResendBtn(false);
                 }}
                 className={`flex-1 py-1.5 text-xs font-bold rounded-xl transition-all ${
                   mode === 'signin'
@@ -272,6 +311,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   setMode('signup');
                   setErrorMsg(null);
                   setSuccessMsg(null);
+                  setShowResendBtn(false);
                 }}
                 className={`flex-1 py-1.5 text-xs font-bold rounded-xl transition-all ${
                   mode === 'signup'
@@ -296,6 +336,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <div className="mb-4 p-2.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 text-xs rounded-xl border border-emerald-300 dark:border-emerald-800/50 flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 <span>{successMsg}</span>
+              </div>
+            )}
+
+            {/* Tasdiqlash xatini qayta yuborish tugmasi */}
+            {showResendBtn && (
+              <div className="mb-4 p-3 bg-amber-50 dark:bg-navy-800 rounded-xl border border-amber-300 dark:border-amber-700 flex flex-col gap-2">
+                <span className="text-xs text-navy-800 dark:text-cream-200">
+                  Xat kelmadimi? Spam papkasini tekshiring yoki qayta yuboring:
+                </span>
+                <button
+                  type="button"
+                  onClick={handleResendConfirmation}
+                  disabled={resending}
+                  className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-navy-950 font-bold rounded-lg text-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-50"
+                >
+                  {resending ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Yuborilmoqda...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Tasdiqlash Xatini Qayta Yuborish</span>
+                    </>
+                  )}
+                </button>
               </div>
             )}
 
@@ -338,7 +405,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               <div>
                 <label className="block text-xs font-bold text-navy-800 dark:text-cream-200 mb-1">
-                  Parol
+                  Parol (kamida 6 ta belgi)
                 </label>
                 <div className="relative">
                   <Lock className="w-4 h-4 absolute left-3 top-2.5 text-gray-400" />
