@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { updateUserProfile } from '@/lib/supabase';
+import { updateUserProfile, getUserAccountId, ensureUserProfile } from '@/lib/supabase';
 import { useTheme } from '@/context/ThemeContext';
 import {
   X,
@@ -19,7 +19,8 @@ import {
   Clock,
   Sun,
   Moon,
-  Laptop,
+  Copy,
+  Hash,
 } from 'lucide-react';
 
 interface ProfileSettingsModalProps {
@@ -49,6 +50,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [accountId, setAccountId] = useState('');
+  const [copiedId, setCopiedId] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -59,10 +62,24 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       setFullName(name);
       setAvatarUrl(avatar);
       setAvatarPreview(avatar);
+      setAccountId(getUserAccountId(currentUser));
       setSaveSuccess(false);
       setErrorMessage(null);
+      if (isOpen) {
+        ensureUserProfile(currentUser).then((id) => {
+          if (id) setAccountId(id);
+        });
+      }
     }
   }, [currentUser, isOpen]);
+
+  const handleCopyAccountId = () => {
+    if (!accountId || !navigator.clipboard) return;
+    navigator.clipboard.writeText(accountId).then(() => {
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 2000);
+    });
+  };
 
   if (!isOpen || !currentUser) return null;
 
@@ -233,7 +250,42 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
           )}
         </div>
 
-        {/* 2. Dark / Light Mode (Ilova mavzusi) */}
+        {/* 2. Akkaunt ID (Telegram botda tasdiqlash uchun) */}
+        <div className="p-3.5 rounded-2xl bg-amber-50/80 dark:bg-navy-800 border border-amber-200 dark:border-amber-700/60 mb-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-[10px] text-amber-800 dark:text-amber-400 uppercase font-black tracking-wider flex items-center gap-1">
+                <Hash className="w-3 h-3" />
+                Sizning Akkaunt ID raqamingiz:
+              </span>
+              <span className="text-base font-mono font-black text-navy-950 dark:text-white tracking-wider mt-0.5 block select-all">
+                {accountId || getUserAccountId(currentUser)}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyAccountId}
+              className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-xs font-bold flex items-center gap-1.5 shadow-xs active:scale-95 transition-all shrink-0"
+            >
+              {copiedId ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Nusxalandi</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Nusxalash</span>
+                </>
+              )}
+            </button>
+          </div>
+          <p className="text-[10px] text-navy-700 dark:text-cream-300 mt-1.5">
+            Telegram botda (@solargridpro_bot) PRO tarifni faollashtirish uchun ushbu ID raqamini kiriting.
+          </p>
+        </div>
+
+        {/* 3. Dark / Light Mode (Ilova mavzusi) */}
         <div className="p-3 rounded-2xl bg-cream-50 dark:bg-navy-800 border border-cream-200 dark:border-navy-700 mb-4">
           <label className="text-xs font-bold text-navy-900 dark:text-white block mb-2">
             Ilova mavzusi (Ko'rinishi):

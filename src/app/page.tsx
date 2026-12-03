@@ -33,11 +33,12 @@ import {
   getStoredUserSession,
   saveStoredUserSession,
   clearStoredUserSession,
+  ensureUserProfile,
 } from '@/lib/supabase';
 import { calculateMultiRoofMetrics } from '@/utils/solarCalc';
 import { sanitizeText } from '@/utils/sanitize';
 import { calculateNextPanelPlacement, validatePanelPlacement } from '@/utils/geometry';
-import { AlertTriangle, Plus, Layers, Sliders } from 'lucide-react';
+import { AlertTriangle, Plus, Layers, Sliders, Check, Pencil, X } from 'lucide-react';
 
 import { Header } from '@/components/Header';
 import { Canvas2D } from '@/components/Canvas2D';
@@ -104,11 +105,14 @@ export default function SolarGridApp() {
 
   const [selectedPanelId, setSelectedPanelId] = useState<string | null>(null);
 
-  // Modallar
+  // Modallar va inline holatlar
   const [isRoofConfigOpen, setIsRoofConfigOpen] = useState<boolean>(false);
   const [isSmartLayoutOpen, setIsSmartLayoutOpen] = useState<boolean>(false);
   const [isEstimateOpen, setIsEstimateOpen] = useState<boolean>(false);
   const [isCopied, setIsCopied] = useState<boolean>(false);
+  const [editingRoofId, setEditingRoofId] = useState<string | null>(null);
+  const [editingRoofName, setEditingRoofName] = useState<string>('');
+  const [roofNotice, setRoofNotice] = useState<string | null>(null);
 
   // 4. Supabase seansini yuklash va kuzatish (Cookie & JWT session)
   useEffect(() => {
@@ -124,6 +128,7 @@ export default function SolarGridApp() {
       saveStoredUserSession(user);
 
       if (user) {
+        ensureUserProfile(user);
         refreshPro(user.id);
         fetchProjectsFromCloud(user.id).then((cloudProjects) => {
           if (cloudProjects && cloudProjects.length > 0) {
@@ -153,6 +158,31 @@ export default function SolarGridApp() {
 
     return () => subscription.unsubscribe();
   }, [refreshPro]);
+
+  // 4b. Supabase Realtime: Admin Telegram botda tasdiqlashi bilan saytda darhol PRO yoqiladi
+  useEffect(() => {
+    if (!currentUser?.id) return;
+
+    const channel = supabase
+      .channel(`pro-status-${currentUser.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'profiles',
+          filter: `id=eq.${currentUser.id}`,
+        },
+        () => {
+          refreshPro(currentUser.id);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [currentUser?.id, refreshPro]);
 
   // 5. Dastlabki yuklanish (URL Hash yoki LocalStorage)
   useEffect(() => {
@@ -332,6 +362,29 @@ export default function SolarGridApp() {
       };
     });
     setSelectedPanelId(null);
+    setRoofNotice(`${newRoof.name} qo'shildi va tanlandi`);
+    setTimeout(() => setRoofNotice(null), 2500);
+  };
+
+  // Tom nomini inline o'zgartirish
+  const handleRenameRoof = (roofId: string, newName: string) => {
+    const clean = sanitizeText(newName, 40);
+    if (!clean) {
+      setEditingRoofId(null);
+      return;
+    }
+    updateCurrentProject((prev) => {
+      const updatedRoofs = (prev.roofs || [prev.roof]).map((r) =>
+        r.id === roofId ? { ...r, name: clean } : r
+      );
+      const updatedActive = updatedRoofs.find((r) => r.id === (prev.activeRoofId || prev.roof.id)) || updatedRoofs[0];
+      return {
+        ...prev,
+        roof: updatedActive,
+        roofs: updatedRoofs,
+      };
+    });
+    setEditingRoofId(null);
   };
 
   // Faol tomni tanlash (Tabs)
@@ -372,8 +425,10 @@ export default function SolarGridApp() {
       const list = (prev.roofs || [prev.roof]).map((r) => (r.id === newRoof.id ? newRoof : r));
 
       // Shu tom panellarini chegaralarda clamp qilish
+      const firstRoofId = (prev.roofs && prev.roofs[0]?.id) || prev.roof.id;
       const adjustedPanels = prev.panels.map((p) => {
-        if (p.roofId && p.roofId !== newRoof.id) return p;
+        const panelRoofId = p.roofId || firstRoofId;
+        if (panelRoofId !== newRoof.id) return { ...p, roofId: panelRoofId };
         const maxX = Math.max(0, newRoof.width - p.width);
         const maxY = Math.max(0, newRoof.height - p.height);
         const clampedX = Math.round(Math.min(Math.max(0, p.x), maxX) * 10) / 10;
@@ -396,7 +451,8 @@ export default function SolarGridApp() {
   // Faol tom panellarini o'zgartirish (Canvas2D)
   const handlePanelsChange = (newActivePanels: PlacedPanel[]) => {
     updateCurrentProject((prev) => {
-      const otherPanels = prev.panels.filter((p) => p.roofId && p.roofId !== activeRoof.id);
+      const firstRoofId = (prev.roofs && prev.roofs[0]?.id) || prev.roof.id;
+      const otherPanels = prev.panels.filter((p) => (p.roofId || firstRoofId) !== activeRoof.id);
       const taggedActivePanels = newActivePanels.map((p) => ({
         ...p,
         roofId: activeRoof.id,
@@ -445,17 +501,21 @@ export default function SolarGridApp() {
   const handleClearPanels = () => {
     if (activeRoofPanels.length === 0) return;
     if (window.confirm(`"${activeRoof.name || 'Faol tom'}"dagi barcha panellarni olib tashlashni xohlaysizmi?`)) {
-      updateCurrentProject((prev) => ({
-        ...prev,
-        panels: prev.panels.filter((p) => p.roofId && p.roofId !== activeRoof.id),
-      }));
+      updateCurrentProject((prev) => {
+        const firstRoofId = (prev.roofs && prev.roofs[0]?.id) || prev.roof.id;
+        return {
+          ...prev,
+          panels: prev.panels.filter((p) => (p.roofId || firstRoofId) !== activeRoof.id),
+        };
+      });
       setSelectedPanelId(null);
     }
   };
 
   const handleApplySmartLayout = (newPanels: PlacedPanel[]) => {
     updateCurrentProject((prev) => {
-      const otherPanels = prev.panels.filter((p) => p.roofId && p.roofId !== activeRoof.id);
+      const firstRoofId = (prev.roofs && prev.roofs[0]?.id) || prev.roof.id;
+      const otherPanels = prev.panels.filter((p) => (p.roofId || firstRoofId) !== activeRoof.id);
       const taggedPanels = newPanels.map((p) => ({ ...p, roofId: activeRoof.id }));
       return {
         ...prev,
@@ -585,38 +645,104 @@ export default function SolarGridApp() {
         </div>
       )}
 
-      {/* MULTI-ROOF TABS NAVIGATSIYA PANEL (Barcha tomlar va + Tom qo'shish) */}
+      {/* YAGONA BIRLASHTIRILGAN TOMLAR PANELI (Unified Multi-Roof Workspace Bar) */}
       <div className="bg-white/95 dark:bg-navy-900/95 border-b border-cream-200 dark:border-navy-800 px-3 sm:px-6 py-1.5 flex items-center justify-between gap-2 overflow-x-auto z-30 transition-colors">
         <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
           {roofsList.map((r, idx) => {
             const isActive = r.id === activeRoof.id;
-            const roofCount = currentProject.panels.filter((p) => {
+            const roofPanels = currentProject.panels.filter((p) => {
               if (p.roofId) return p.roofId === r.id;
               return idx === 0;
-            }).length;
+            });
+            const roofKw = Math.round((roofPanels.reduce((s, p) => s + (p.power || 0), 0) / 1000) * 100) / 100;
 
             return (
-              <button
+              <div
                 key={r.id}
-                type="button"
-                onClick={() => handleSelectRoof(r.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-all whitespace-nowrap border ${
                   isActive
-                    ? 'bg-amber-500 text-navy-950 shadow-sm ring-1 ring-amber-500'
-                    : 'bg-cream-50 dark:bg-navy-800 text-navy-700 dark:text-cream-200 hover:bg-cream-100 dark:hover:bg-navy-700 border border-cream-200 dark:border-navy-700'
+                    ? 'bg-amber-500 text-navy-950 border-amber-500 shadow-sm'
+                    : 'bg-cream-50 dark:bg-navy-800 text-navy-700 dark:text-cream-200 hover:bg-cream-100 dark:hover:bg-navy-700 border-cream-200 dark:border-navy-700'
                 }`}
               >
-                <span>🏠 {r.name || `${idx + 1}-Tom`}</span>
-                <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                    isActive
-                      ? 'bg-navy-950/20 text-navy-950 font-black'
-                      : 'bg-cream-200 dark:bg-navy-700 text-gray-600 dark:text-gray-300'
-                  }`}
-                >
-                  {roofCount} ta
-                </span>
-              </button>
+                {editingRoofId === r.id ? (
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={editingRoofName}
+                      onChange={(e) => setEditingRoofName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleRenameRoof(r.id, editingRoofName);
+                        if (e.key === 'Escape') setEditingRoofId(null);
+                      }}
+                      onBlur={() => handleRenameRoof(r.id, editingRoofName)}
+                      autoFocus
+                      maxLength={40}
+                      className="px-1.5 py-0.5 text-xs bg-white text-navy-950 rounded border border-navy-400 outline-none w-28"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRenameRoof(r.id, editingRoofName)}
+                      className="p-0.5 text-emerald-800 hover:text-emerald-950"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectRoof(r.id)}
+                    className="flex items-center gap-1.5"
+                  >
+                    <span>🏠 {r.name || `${idx + 1}-Tom`}</span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                        isActive
+                          ? 'bg-navy-950/20 text-navy-950 font-black'
+                          : 'bg-cream-200 dark:bg-navy-700 text-gray-600 dark:text-gray-300'
+                      }`}
+                    >
+                      {roofPanels.length} ta • {roofKw} kVt
+                    </span>
+                  </button>
+                )}
+
+                {isActive && editingRoofId !== r.id && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingRoofId(r.id);
+                      setEditingRoofName(r.name || `${idx + 1}-Tom`);
+                    }}
+                    className="p-0.5 rounded hover:bg-navy-950/15 text-navy-900"
+                    title="Tom nomini tahrirlash"
+                  >
+                    <Pencil className="w-3 h-3" />
+                  </button>
+                )}
+
+                {roofsList.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        roofPanels.length === 0 ||
+                        window.confirm(`"${r.name || 'Ushbu tomni'}" va undagi ${roofPanels.length} ta panelni o'chirishni xohlaysizmi?`)
+                      ) {
+                        handleDeleteRoof(r.id);
+                      }
+                    }}
+                    className={`p-0.5 rounded transition-colors ${
+                      isActive
+                        ? 'hover:bg-red-600 hover:text-white text-navy-900'
+                        : 'hover:bg-red-500 hover:text-white text-gray-400'
+                    }`}
+                    title="Tomni o'chirish"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
             );
           })}
 
@@ -627,23 +753,37 @@ export default function SolarGridApp() {
             title="Yangi tom yoki boshqa nishabli bino qo'shish"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>+ Tom qo'shish</span>
+            <span>Tom qo'shish</span>
           </button>
+
+          {roofNotice && (
+            <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800 whitespace-nowrap animate-in fade-in">
+              ✓ {roofNotice}
+            </span>
+          )}
         </div>
 
-        {/* Faol tom ko'rsatkichlari */}
-        <div className="hidden lg:flex items-center gap-3 text-xs text-navy-600 dark:text-cream-300 whitespace-nowrap">
+        {/* Faol tom ko'rsatkichlari va tezkor sozlash */}
+        <div className="hidden lg:flex items-center gap-2.5 text-xs text-navy-600 dark:text-cream-300 whitespace-nowrap">
           <span>
-            Faol seksiya: <strong>{(activeRoof.width / 100).toFixed(1)}×{(activeRoof.height / 100).toFixed(1)} m</strong>
+            O'lcham: <strong>{(activeRoof.width / 100).toFixed(1)}×{(activeRoof.height / 100).toFixed(1)} m</strong>
           </span>
           <span className="text-gray-300 dark:text-navy-700">•</span>
           <span>
-            Tom qiyaligi: <strong>{activeRoof.pitch}°</strong>
+            Qiyalik: <strong>{activeRoof.pitch}°</strong>
           </span>
           <span className="text-gray-300 dark:text-navy-700">•</span>
           <span className="text-amber-600 dark:text-amber-400 font-bold">
             Kronshteyn: <strong>{activeRoof.tiltAngle || 30}°</strong>
           </span>
+          <button
+            type="button"
+            onClick={() => setIsRoofConfigOpen(true)}
+            className="ml-1 px-2 py-1 rounded-lg bg-cream-100 hover:bg-cream-200 dark:bg-navy-800 dark:hover:bg-navy-700 text-navy-800 dark:text-cream-100 font-bold flex items-center gap-1 border border-cream-300 dark:border-navy-700"
+          >
+            <Sliders className="w-3 h-3" />
+            <span>Sozlash</span>
+          </button>
         </div>
       </div>
 

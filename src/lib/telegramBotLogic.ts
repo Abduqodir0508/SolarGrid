@@ -1,35 +1,40 @@
 import { supabaseAdmin } from './supabaseAdmin';
 
-const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '9272360178:AAFwtCPYDyLwsc7nHXPb0ZMf8x1YW8LKv_4';
-let dynamicAdminChatId: number | string = process.env.TELEGRAM_ADMIN_CHAT_ID || '2067464475';
+const TELEGRAM_BOT_TOKEN =
+  process.env.TELEGRAM_BOT_TOKEN || '9272360178:AAFwtCPYDyLwsc7nHXPb0ZMf8x1YW8LKv_4';
+const ENV_ADMIN_ID =
+  process.env.ADMIN_TELEGRAM_ID || process.env.TELEGRAM_ADMIN_CHAT_ID || '2067464475';
+const ADMIN_USERNAME = (process.env.ADMIN_TELEGRAM_USERNAME || 'A_Husanboyev')
+  .replace('@', '')
+  .toLowerCase();
+
+let dynamicAdminChatId: number | string = ENV_ADMIN_ID;
 const TELEGRAM_API = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}`;
 
-// Karta va yangi rasmiy narxlar
+// Karta va narx sozlamalari (env orqali oson o'zgartiriladi)
 export const PAYMENT_CARD = '5614 6887 1438 0671';
-export const PAYMENT_CARD_HOLDER = 'M.S (Uzcard)';
-export const PRICE_FIRST_MONTH = 150000; // 150,000 UZS (1-oylik start narxi)
-export const PRICE_RENEWAL = 280000;    // 280,000 UZS (Keyingi oylar / uzaytirish)
+export const PAYMENT_CARD_HOLDER = 'M.S';
+export const PRO_PRICE_UZS = Number(process.env.PRO_PRICE_UZS || 99000);
 
 export type BotLang = 'uz' | 'ru' | 'en';
 
-export interface UserBotSession {
-  chatId: number;
-  userId?: number;
-  lang: BotLang;
-  step: 'SELECT_LANG' | 'ENTER_ACCOUNT' | 'CONFIRM_ACCOUNT' | 'WAITING_RECEIPT' | 'COMPLETED';
-  accountData?: {
-    id: string;
-    email: string;
-    fullName?: string;
-    isPro: boolean;
-    expiresAt?: string | null;
-    monthsCount: number;
-    calculatedPrice: number;
-    isFirstTime: boolean;
-  };
+export interface UserAccountInfo {
+  id: string;
+  accountId: string;
+  email: string;
+  fullName: string;
+  isPro: boolean;
+  proUntil?: string | null;
 }
 
-// Xotirada sessiyalarni saqlash
+export interface UserBotSession {
+  chatId: number;
+  lang: BotLang;
+  step: 'SELECT_LANG' | 'ENTER_ID' | 'CONFIRM_ACCOUNT' | 'WAITING_RECEIPT' | 'COMPLETED';
+  pendingStartParam?: string;
+  accountData?: UserAccountInfo;
+}
+
 const sessionsMap = new Map<number, UserBotSession>();
 
 export function getSession(chatId: number): UserBotSession {
@@ -52,7 +57,6 @@ export function updateSession(chatId: number, update: Partial<UserBotSession>): 
   return updated;
 }
 
-// Telegram API yordamchi chaqiriqlari
 export async function tgCall(method: string, payload: any) {
   if (!TELEGRAM_BOT_TOKEN) return null;
   try {
@@ -114,288 +118,427 @@ export async function editMessageText(
   });
 }
 
-// Narxni chiroyli formatlash
-export function formatUzs(amount: number): string {
-  return amount.toLocaleString('uz-UZ') + " so'm";
+export async function editMessageCaption(
+  chatId: number | string,
+  messageId: number,
+  caption: string,
+  replyMarkup?: any
+) {
+  return tgCall('editMessageCaption', {
+    chat_id: chatId,
+    message_id: messageId,
+    caption,
+    parse_mode: 'HTML',
+    reply_markup: replyMarkup,
+  });
 }
 
-// Sanani chiroyli formatlash
-export function formatDate(isoDate: string): string {
+export function formatUzs(amount: number): string {
+  return amount.toLocaleString('ru-RU').replace(/,/g, ' ') + " so'm";
+}
+
+function deriveAccountId(userId: string): string {
+  return `SG-${userId.replace(/-/g, '').slice(0, 6).toUpperCase()}`;
+}
+
+async function getAdminChatId(): Promise<string | number> {
+  if (dynamicAdminChatId) return dynamicAdminChatId;
   try {
-    const d = new Date(isoDate);
-    return d.toLocaleDateString('uz-UZ', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
-  } catch (e) {
-    return isoDate;
+    const { data } = await supabaseAdmin
+      .from('bot_settings')
+      .select('value')
+      .eq('key', 'admin_chat_id')
+      .maybeSingle();
+    if (data?.value) {
+      dynamicAdminChatId = data.value;
+      return data.value;
+    }
+  } catch (e) {}
+  return ENV_ADMIN_ID || '2067464475';
+}
+
+async function saveAdminChatIdIfMatch(msg: any) {
+  const username = msg.from?.username?.toLowerCase();
+  const chatId = msg.chat?.id;
+  if (!chatId) return;
+
+  if (username === ADMIN_USERNAME || String(chatId) === String(ENV_ADMIN_ID)) {
+    dynamicAdminChatId = chatId;
+    try {
+      await supabaseAdmin.from('bot_settings').upsert({
+        key: 'admin_chat_id',
+        value: String(chatId),
+        updated_at: new Date().toISOString(),
+      });
+    } catch (e) {}
   }
 }
 
-// Ko'p tilli xabarlar lug'ati
-const TEXTS = {
+export const BOT_TEXTS = {
   uz: {
-    welcome: `☀️ <b>SolarGrid Rasmiy Botiga Xush Kelibsiz!</b>\n\nIltimos, muloqot tilini tanlang:\nПожалуйста, выберите язык:\nPlease select a language:`,
-    langSelected: `🇺🇿 <b>O'zbek tili tanlandi.</b>`,
-    enterEmail: `✍️ Iltimos, <b>solargrid.uz</b> saytida ro'yxatdan o'tgan <b>elektron pochtangiz (Email)</b> yoki <b>User ID</b> raqamingizni yuboring:`,
+    welcome:
+      `☀️ <b>SolarGrid PRO Rasmiy Botiga Xush Kelibsiz!</b>\n\n` +
+      `Iltimos, muloqot tilini tanlang:\n` +
+      `Пожалуйста, выберите язык:\n` +
+      `Please select a language:`,
+    langSelected: `🇺🇿 <b>O‘zbekcha tanlandi.</b>`,
+    enterId: `🆔 Iltimos, saytdagi akkauntingizda ko‘rsatilgan <b>ID raqamingizni</b> yuboring (masalan: <code>SG-A1B2C3</code>):`,
     notFound: (term: string) =>
-      `⚠️ <b>Siz avval solargrid.uz saytida ro'yxatdan o'tmagansiz.</b>\n\nKiritilgan "<code>${term}</code>" bo'yicha akkaunt topilmadi.\n\nIltimos, avval saytdan akkaunt oching va qayta urinib ko'ring:\n👉 <a href="https://solargrid.uz">https://solargrid.uz</a>\n\nAkkaunt ochgach, emailingizni shu yerga yozing.`,
-    confirmAccount: (name: string, email: string, isPro: boolean, expiresText: string, priceStr: string, isFirstTime: boolean) =>
-      `🔍 <b>Akkaunt topildi! Shu sizning akkauntingizmi?</b>\n\n` +
+      `⚠️ <b>"<code>${term}</code>" ID raqami bo‘yicha akkaunt topilmadi.</b>\n\n` +
+      `Iltimos, saytga kirib Profilingizdagi <b>Akkaunt ID</b> raqamini tekshiring va qaytadan yuboring:\n` +
+      `👉 <a href="https://solargrid-uz.vercel.app">https://solargrid-uz.vercel.app</a>`,
+    confirmAccount: (name: string, email: string, accountId: string) =>
+      `🔍 <b>Akkaunt topildi! Bu sizmisiz?</b>\n\n` +
+      `🆔 <b>ID:</b> <code>${accountId}</code>\n` +
       `👤 <b>Ism:</b> ${name}\n` +
-      `📧 <b>Email:</b> <code>${email}</code>\n` +
-      `⭐️ <b>Holat:</b> ${isPro ? `✅ PRO Faol (${expiresText} gacha)` : 'Standart (Tekin)'}\n\n` +
-      `💰 <b>Tarif narxi:</b> <b>${priceStr}</b> (30 kunlik kirish)\n` +
-      `📌 <i>${isFirstTime ? "🔥 Start aksiya: Birinchi oy uchun maxsus narx!" : "🔄 Standart narx: Obunani 30 kunga uzaytirish."}</i>\n\n` +
-      `Agar ma'lumotlar to'g'ri bo'lsa, davom etish tugmasini bosing:`,
-    btnConfirm: `✅ Ha, bu mening akkauntim`,
-    btnChangeAccount: `🔄 Boshqa akkaunt kiritish`,
-    paymentInfo: (priceStr: string, isFirstTime: boolean) =>
-      `💳 <b>SolarGrid PRO — To'lov Ma'lumotlari</b>\n\n` +
-      `⭐️ <b>Obuna turi:</b> ${isFirstTime ? "🔥 1-oy (Start narx - 30 kun)" : "🔄 Keyingi oy (Uzaytirish - 30 kun)"}\n` +
-      `💰 <b>To'lov summasi:</b> <code>${priceStr}</code>\n` +
-      `💳 <b>Karta raqami:</b> <code>${PAYMENT_CARD}</code>\n` +
+      `📧 <b>Email:</b> <code>${email}</code>\n\n` +
+      `Tasdiqlash uchun quyidagi tugmalardan birini tanlang:`,
+    btnConfirm: `✅ Ha, bu men`,
+    btnReject: `❌ Yo‘q, boshqa ID`,
+    retryIdMsg: `🔄 Tushunarli! Iltimos, saytdagi profilingizdan to‘g‘ri <b>Akkaunt ID</b> raqamingizni tekshirib qaytadan yuboring:`,
+    paymentInfo: (priceStr: string) =>
+      `⭐️ <b>SolarGrid PRO — Tarif va To‘lov Ma’lumotlari</b>\n\n` +
+      `✅ <b>Akkaunt tasdiqlandi!</b>\n\n` +
+      `📦 <b>Tarif imkoniyatlari:</b>\n` +
+      `• Cheksiz loyihalar va papkalar boshqaruvi\n` +
+      `• AI Avto-terish va simmetrik optimizatsiya\n` +
+      `• PDF Montaj chizmasi va batafsil smeta eksporti\n\n` +
+      `💰 <b>PRO obuna narxi:</b> <b>${priceStr}</b> (30 kun)\n` +
+      `💳 <b>To‘lov kartasi:</b> <code>${PAYMENT_CARD}</code>\n` +
       `👤 <b>Karta egasi:</b> <b>${PAYMENT_CARD_HOLDER}</b>\n\n` +
-      `📌 <b>Ko'rsatma:</b>\n` +
-      `1. Yuqoridagi Uzcard kartasiga aniq <b>${priceStr}</b> o'tkazing.\n` +
-      `2. To'lov amalga oshirilganligi haqidagi <b>chekni (skrinshot yoki fotosurat)</b> ushbu botga rasm holatida yuboring.\n\n` +
-      `Chek kelishi bilanoq administrator tekshirib, hisobingizga 30 kunlik PRO obunani yoqib beradi! 🚀`,
-    receiptReceived: `✅ <b>To'lov cheki qabul qilindi!</b>\n\nChekingiz ma'muriyatga (@A_Husanboyev) tekshirish uchun yuborildi. Bir necha daqiqada to'lov tasdiqlanib, hisobingiz PRO statusiga o'tkaziladi.`,
-    proApprovedUser: (expiresFormatted: string) =>
-      `🎉 <b>TABRIKLAYMIZ! PRO TARIFINGIZ FAOLLASHTIRILDI!</b>\n\n` +
-      `Sizning to'lovingiz muvaffaqiyatli tasdiqlandi.\n` +
-      `📅 <b>Amal qilish muddati:</b> ${expiresFormatted} gacha (30 kun).\n\n` +
-      `Endi <a href="https://solargrid.uz">solargrid.uz</a> saytiga kirib, AI avto-terish, cheksiz papkalar va montaj smetasidan to'liq foydalanishingiz mumkin! ☀️`,
-    proRejectedUser: `❌ <b>To'lov tasdiqlanmadi</b>\n\nAfsuski, yuborgan chekingiz tasdiqlanmadi. Iltimos to'lov ma'lumotlarini tekshirib qayta yuboring yoki administrator @A_Husanboyev bilan bog'laning.`,
+      `📌 <i>Ushbu kartaga to‘lovni amalga oshiring va to‘lov chekini (skrinshotini) rasm ko‘rinishida shu yerga yuboring.</i>`,
+    receiptReceived:
+      `✅ <b>So‘rovingiz qabul qilindi!</b> Admin tasdiqlashini kuting.\n` +
+      `Savollar bo‘lsa: @A_Husanboyev`,
+    sendPhotoReminder: `📸 Iltimos, to‘lov chekini (skrinshotini) <b>rasm (photo)</b> ko‘rinishida yuboring.`,
+    proApprovedUser:
+      `🎉 <b>Tabriklaymiz! To‘lovingiz tasdiqlandi va akkauntingiz PRO rejimiga o‘tkazildi!</b>\n\n` +
+      `Endi <a href="https://solargrid-uz.vercel.app">SolarGrid</a> saytiga kirib barcha PRO imkoniyatlardan cheklovsiz foydalanishingiz mumkin! ☀️`,
+    proRejectedUser:
+      `❌ <b>Afsuski, to‘lovingiz rad etildi.</b>\n\n` +
+      `Ma’lumot uchun admin bilan bog‘laning: @A_Husanboyev`,
   },
   ru: {
-    welcome: `☀️ <b>Добро пожаловать в официальный бот SolarGrid!</b>\n\nПожалуйста, выберите язык:\nPlease select a language:`,
+    welcome: `☀️ <b>Добро пожаловать в официальный бот SolarGrid PRO!</b>\n\nПожалуйста, выберите язык:`,
     langSelected: `🇷🇺 <b>Выбран русский язык.</b>`,
-    enterEmail: `✍️ Пожалуйста, отправьте <b>Email</b> или <b>User ID</b>, с которым вы зарегистрированы на <b>solargrid.uz</b>:`,
+    enterId: `🆔 Пожалуйста, отправьте ваш <b>Account ID</b>, указанный в профиле на сайте (например: <code>SG-A1B2C3</code>):`,
     notFound: (term: string) =>
-      `⚠️ <b>Вы еще не зарегистрированы на сайте solargrid.uz.</b>\n\nАккаунт по запросу "<code>${term}</code>" не найден.\n\nПожалуйста, сначала создайте аккаунт на сайте:\n👉 <a href="https://solargrid.uz">https://solargrid.uz</a>\n\nПосле регистрации отправьте ваш Email сюда.`,
-    confirmAccount: (name: string, email: string, isPro: boolean, expiresText: string, priceStr: string, isFirstTime: boolean) =>
-      `🔍 <b>Аккаунт найден! Это ваш профиль?</b>\n\n` +
+      `⚠️ <b>Аккаунт с ID "<code>${term}</code>" не найден.</b>\n\n` +
+      `Проверьте ваш <b>Account ID</b> в профиле на сайте и отправьте его снова:\n` +
+      `👉 <a href="https://solargrid-uz.vercel.app">https://solargrid-uz.vercel.app</a>`,
+    confirmAccount: (name: string, email: string, accountId: string) =>
+      `🔍 <b>Аккаунт найден! Это вы?</b>\n\n` +
+      `🆔 <b>ID:</b> <code>${accountId}</code>\n` +
       `👤 <b>Имя:</b> ${name}\n` +
-      `📧 <b>Email:</b> <code>${email}</code>\n` +
-      `⭐️ <b>Статус:</b> ${isPro ? `✅ PRO Активен (до ${expiresText})` : 'Стандартный (Бесплатный)'}\n\n` +
-      `💰 <b>Стоимость тарифа:</b> <b>${priceStr}</b> (30 дней)\n` +
-      `📌 <i>${isFirstTime ? "🔥 Старт акция: Спеццена на первый месяц!" : "🔄 Стандартная цена: Продление на 30 дней."}</i>\n\n` +
-      `Если данные верны, нажмите кнопку подтверждения:`,
-    btnConfirm: `✅ Да, это мой аккаунт`,
-    btnChangeAccount: `🔄 Ввести другой аккаунт`,
-    paymentInfo: (priceStr: string, isFirstTime: boolean) =>
-      `💳 <b>SolarGrid PRO — Реквизиты для оплаты</b>\n\n` +
-      `⭐️ <b>Тип подписки:</b> ${isFirstTime ? "🔥 1-й месяц (Старт акция - 30 дней)" : "🔄 Следующий месяц (Продление - 30 дней)"}\n` +
-      `💰 <b>Сумма к оплате:</b> <code>${priceStr}</code>\n` +
+      `📧 <b>Email:</b> <code>${email}</code>\n\n` +
+      `Выберите один из вариантов ниже:`,
+    btnConfirm: `✅ Да, это я`,
+    btnReject: `❌ Нет, другой ID`,
+    retryIdMsg: `🔄 Хорошо! Пожалуйста, проверьте ваш правильный <b>Account ID</b> на сайте и отправьте его снова:`,
+    paymentInfo: (priceStr: string) =>
+      `⭐️ <b>SolarGrid PRO — Тарифы и реквизиты оплаты</b>\n\n` +
+      `✅ <b>Аккаунт подтвержден!</b>\n\n` +
+      `📦 <b>Возможности тарифа:</b>\n` +
+      `• Неограниченные проекты и папки\n` +
+      `• AI Авто-расстановка и оптимизация\n` +
+      `• Экспорт PDF монтажной схемы и сметы\n\n` +
+      `💰 <b>Стоимость PRO:</b> <b>${priceStr}</b> (30 дней)\n` +
       `💳 <b>Номер карты:</b> <code>${PAYMENT_CARD}</code>\n` +
-      `👤 <b>Получатель:</b> <b>${PAYMENT_CARD_HOLDER}</b>\n\n` +
-      `📌 <b>Инструкция:</b>\n` +
-      `1. Переведите <b>${priceStr}</b> на карту Uzcard.\n` +
-      `2. Отправьте <b>чек об оплате (скриншот или фото)</b> в этот бот.\n\n` +
-      `После проверки администратором PRO подписка будет активирована на 30 дней! 🚀`,
-    receiptReceived: `✅ <b>Чек об оплате принят!</b>\n\nЧек передан администратору (@A_Husanboyev) на проверку. В течение нескольких минут ваш тариф будет активирован.`,
-    proApprovedUser: (expiresFormatted: string) =>
-      `🎉 <b>ПОЗДРАВЛЯЕМ! ВАШ PRO ТАРИФ АКТИВИРОВАН!</b>\n\n` +
-      `Оплата успешно подтверждена.\n` +
-      `📅 <b>Срок действия:</b> до ${expiresFormatted} (30 дней).\n\n` +
-      `Перейдите на <a href="https://solargrid.uz">solargrid.uz</a> и пользуйтесь всеми возможностями PRO без ограничений! ☀️`,
-    proRejectedUser: `❌ <b>Оплата не подтверждена</b>\n\nК сожалению, чек не прошел проверку. Пожалуйста, проверьте реквизиты и отправьте корректный чек или свяжитесь с @A_Husanboyev.`,
+      `👤 <b>Владелец карты:</b> <b>${PAYMENT_CARD_HOLDER}</b>\n\n` +
+      `📌 <i>Оплатите указанную сумму на эту карту и отправьте чек (скриншот) в виде фотографии сюда.</i>`,
+    receiptReceived:
+      `✅ <b>Ваш запрос принят!</b> Ожидайте подтверждения администратора.\n` +
+      `По вопросам: @A_Husanboyev`,
+    sendPhotoReminder: `📸 Пожалуйста, отправьте чек об оплате в виде <b>фотографии (скриншота)</b>.`,
+    proApprovedUser:
+      `🎉 <b>Поздравляем! Ваш платеж подтвержден, и ваш аккаунт переведен в режим PRO!</b>\n\n` +
+      `Теперь вы можете зайти на <a href="https://solargrid-uz.vercel.app">SolarGrid</a> и пользоваться всеми функциями PRO без ограничений! ☀️`,
+    proRejectedUser:
+      `❌ <b>К сожалению, ваш платеж был отклонен.</b>\n\n` +
+      `Для уточнения свяжитесь с администратором: @A_Husanboyev`,
   },
   en: {
-    welcome: `☀️ <b>Welcome to SolarGrid Official Bot!</b>\n\nPlease select your preferred language:`,
+    welcome: `☀️ <b>Welcome to the Official SolarGrid PRO Bot!</b>\n\nPlease select your language:`,
     langSelected: `🇬🇧 <b>English selected.</b>`,
-    enterEmail: `✍️ Please send your registered <b>Email</b> or <b>User ID</b> on <b>solargrid.uz</b>:`,
+    enterId: `🆔 Please send your <b>Account ID</b> shown in your website profile (e.g. <code>SG-A1B2C3</code>):`,
     notFound: (term: string) =>
-      `⚠️ <b>You are not registered on solargrid.uz yet.</b>\n\nNo account found for "<code>${term}</code>".\n\nPlease register on our website first:\n👉 <a href="https://solargrid.uz">https://solargrid.uz</a>\n\nThen send your registered Email here.`,
-    confirmAccount: (name: string, email: string, isPro: boolean, expiresText: string, priceStr: string, isFirstTime: boolean) =>
-      `🔍 <b>Account found! Is this your profile?</b>\n\n` +
+      `⚠️ <b>No account found with ID "<code>${term}</code>".</b>\n\n` +
+      `Please check your <b>Account ID</b> in your website profile and try again:\n` +
+      `👉 <a href="https://solargrid-uz.vercel.app">https://solargrid-uz.vercel.app</a>`,
+    confirmAccount: (name: string, email: string, accountId: string) =>
+      `🔍 <b>Account found! Is this you?</b>\n\n` +
+      `🆔 <b>ID:</b> <code>${accountId}</code>\n` +
       `👤 <b>Name:</b> ${name}\n` +
-      `📧 <b>Email:</b> <code>${email}</code>\n` +
-      `⭐️ <b>Status:</b> ${isPro ? `✅ PRO Active (until ${expiresText})` : 'Standard'}\n\n` +
-      `💰 <b>Tariff price:</b> <b>${priceStr}</b> (30 days)\n` +
-      `📌 <i>${isFirstTime ? "🔥 Starter Promo: Special price for the 1st month!" : "🔄 Standard renewal: 30 days extension."}</i>\n\n` +
-      `If correct, tap confirm below:`,
-    btnConfirm: `✅ Yes, this is my account`,
-    btnChangeAccount: `🔄 Enter another account`,
-    paymentInfo: (priceStr: string, isFirstTime: boolean) =>
-      `💳 <b>SolarGrid PRO — Payment Details</b>\n\n` +
-      `⭐️ <b>Plan type:</b> ${isFirstTime ? "🔥 1st Month (Starter Promo - 30 days)" : "🔄 Next Month (Renewal - 30 days)"}\n` +
-      `💰 <b>Amount:</b> <code>${priceStr}</code>\n` +
+      `📧 <b>Email:</b> <code>${email}</code>\n\n` +
+      `Please confirm below:`,
+    btnConfirm: `✅ Yes, it's me`,
+    btnReject: `❌ No, another ID`,
+    retryIdMsg: `🔄 Got it! Please check your correct <b>Account ID</b> in your website profile and send it again:`,
+    paymentInfo: (priceStr: string) =>
+      `⭐️ <b>SolarGrid PRO — Plans & Payment Details</b>\n\n` +
+      `✅ <b>Account confirmed!</b>\n\n` +
+      `📦 <b>PRO Features:</b>\n` +
+      `• Unlimited projects & folders\n` +
+      `• AI Smart Layout & symmetric optimization\n` +
+      `• PDF Mounting schematic & cost estimate export\n\n` +
+      `💰 <b>PRO Price:</b> <b>${priceStr}</b> (30 days)\n` +
       `💳 <b>Card number:</b> <code>${PAYMENT_CARD}</code>\n` +
       `👤 <b>Cardholder:</b> <b>${PAYMENT_CARD_HOLDER}</b>\n\n` +
-      `📌 <b>Instructions:</b>\n` +
-      `1. Transfer <b>${priceStr}</b> to the Uzcard above.\n` +
-      `2. Send the <b>payment receipt (screenshot or photo)</b> to this bot.\n\n` +
-      `Our admin will verify and activate your 30-day PRO plan shortly! 🚀`,
-    receiptReceived: `✅ <b>Receipt received!</b>\n\nYour receipt has been forwarded to our administrator (@A_Husanboyev) for verification. Your PRO status will be activated in minutes.`,
-    proApprovedUser: (expiresFormatted: string) =>
-      `🎉 <b>CONGRATULATIONS! YOUR PRO PLAN IS ACTIVATED!</b>\n\n` +
-      `Your payment has been verified.\n` +
-      `📅 <b>Valid until:</b> ${expiresFormatted} (30 days).\n\n` +
-      `Visit <a href="https://solargrid.uz">solargrid.uz</a> and enjoy full PRO features! ☀️`,
-    proRejectedUser: `❌ <b>Payment not approved</b>\n\nUnfortunately your receipt could not be verified. Please check and submit a valid receipt or contact @A_Husanboyev.`,
+      `📌 <i>Transfer the amount to this card and send the payment receipt (screenshot) as a photo here.</i>`,
+    receiptReceived:
+      `✅ <b>Your request has been received!</b> Please wait for admin approval.\n` +
+      `For questions: @A_Husanboyev`,
+    sendPhotoReminder: `📸 Please send your payment receipt as a <b>photo/screenshot</b>.`,
+    proApprovedUser:
+      `🎉 <b>Congratulations! Your payment has been approved and your account is now PRO!</b>\n\n` +
+      `Visit <a href="https://solargrid-uz.vercel.app">SolarGrid</a> to enjoy all PRO features! ☀️`,
+    proRejectedUser:
+      `❌ <b>Unfortunately, your payment was rejected.</b>\n\n` +
+      `Please contact the admin for details: @A_Husanboyev`,
   },
 };
 
 /**
- * Supabase dan email yoki ID bo'yicha foydalanuvchini qidirish
- * Yangi narx modeliga asosan: 1-oy bo'lsa 150,000 so'm, avval olgan bo'lsa 280,000 so'm hisoblanadi!
+ * Supabase `profiles` va `auth.users` dan Account ID (SG-XXXXXX yoki UUID) bo'yicha foydalanuvchini topish
+ * Service Role Key bilan ishlaydi (RLS cheklovlarisiz)
  */
-export async function findUserInSupabase(term: string) {
+export async function findUserInSupabase(term: string): Promise<UserAccountInfo | null> {
   try {
-    const cleanTerm = term.trim().toLowerCase();
-    const { data, error } = await supabaseAdmin.auth.admin.listUsers();
-    if (error || !data?.users) {
-      console.error('Supabase listUsers xatosi:', error);
+    const rawTerm = term.trim();
+    if (!rawTerm) return null;
+
+    if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      console.error('[Bot] SUPABASE_SERVICE_ROLE_KEY is not set in environment variables!');
+    }
+
+    const upperTerm = rawTerm.toUpperCase();
+    const normalizedSgId = upperTerm.startsWith('SG-') ? upperTerm : `SG-${upperTerm}`;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawTerm);
+
+    // 1. `profiles` jadvalidan account_id yoki id bo'yicha qidirish
+    const { data: profile, error: profileError } = isUuid
+      ? await supabaseAdmin.from('profiles').select('*').eq('id', rawTerm.toLowerCase()).maybeSingle()
+      : await supabaseAdmin
+          .from('profiles')
+          .select('*')
+          .or(`account_id.ilike.${upperTerm},account_id.ilike.${normalizedSgId}`)
+          .maybeSingle();
+
+    if (profileError) {
+      console.error('[Bot] Supabase profiles query error:', {
+        message: profileError.message,
+        code: profileError.code,
+        details: profileError.details,
+        hint: profileError.hint,
+        term: rawTerm,
+      });
+    }
+
+    if (profile && profile.id) {
+      return {
+        id: profile.id,
+        accountId: profile.account_id || deriveAccountId(profile.id),
+        email: profile.email || '',
+        fullName: profile.full_name || 'Foydalanuvchi',
+        isPro: !!profile.is_pro,
+        proUntil: profile.pro_until || null,
+      };
+    }
+
+    // 2. Fallback: `supabaseAdmin.auth.admin.listUsers()` orqali Account ID / UUID tekshirish
+    const { data, error: listUsersError } = await supabaseAdmin.auth.admin.listUsers({
+      page: 1,
+      perPage: 1000,
+    });
+
+    if (listUsersError || !data?.users) {
+      console.error('[Bot] Supabase auth.admin.listUsers error:', listUsersError);
       return null;
     }
 
-    const matched = data.users.find(
-      (u) =>
-        u.id.toLowerCase() === cleanTerm ||
-        u.email?.toLowerCase() === cleanTerm ||
-        (cleanTerm.includes('@') && u.email?.toLowerCase().includes(cleanTerm))
-    );
+    const matched = data.users.find((u) => {
+      const derived = deriveAccountId(u.id);
+      const metaId = String(u.user_metadata?.account_id || '').toUpperCase();
+      return (
+        u.id.toLowerCase() === rawTerm.toLowerCase() ||
+        derived === upperTerm ||
+        derived === normalizedSgId ||
+        (metaId && (metaId === upperTerm || metaId === normalizedSgId))
+      );
+    });
 
-    if (!matched) return null;
-
-    const metadata = matched.user_metadata || {};
-    const monthsCount = Number(metadata.pro_months_count || 0);
-    const expiresAt = metadata.pro_expires_at || null;
-
-    // Muddat tekshiruvi
-    let isPro = !!metadata.is_pro;
-    if (expiresAt && new Date() > new Date(expiresAt)) {
-      isPro = false;
+    if (!matched) {
+      console.warn(`[Bot] User not found for Account ID: "${rawTerm}"`);
+      return null;
     }
 
-    // Birinchi marta oluvchi: agar ilgari pro_months_count bo'lmasa va pro_activated_at bo'lmasa
-    const isFirstTime = monthsCount === 0 && !metadata.pro_activated_at;
-    const calculatedPrice = isFirstTime ? PRICE_FIRST_MONTH : PRICE_RENEWAL;
-
+    const metadata = matched.user_metadata || {};
     return {
       id: matched.id,
+      accountId: metadata.account_id || deriveAccountId(matched.id),
       email: matched.email || '',
       fullName: metadata.full_name || 'Foydalanuvchi',
-      isPro,
-      expiresAt,
-      monthsCount,
-      calculatedPrice,
-      isFirstTime,
+      isPro: !!metadata.is_pro,
+      proUntil: metadata.pro_expires_at || null,
     };
   } catch (err) {
-    console.error('findUserInSupabase xatosi:', err);
+    console.error('[Bot] findUserInSupabase unexpected error:', err);
     return null;
   }
 }
 
 /**
- * Supabase da foydalanuvchiga PRO status berish va 30 kunlik muddat qo'shish
+ * Foydalanuvchining Telegram ID sini akkauntiga bog'lash
  */
-export async function setProStatusInSupabase(userId: string, isPro: boolean, amountPaid?: number) {
+export async function linkTelegramIdToUser(userId: string, telegramChatId: number | string) {
   try {
+    const tgIdStr = String(telegramChatId);
+    const { data: userData } = await supabaseAdmin.auth.admin.getUserById(userId);
+    const existingMeta = userData?.user?.user_metadata || {};
+    const accountId = existingMeta.account_id || deriveAccountId(userId);
+
+    const { error: profileErr } = await supabaseAdmin.from('profiles').upsert({
+      id: userId,
+      email: userData?.user?.email || '',
+      full_name: existingMeta.full_name || 'Foydalanuvchi',
+      account_id: accountId,
+      telegram_id: tgIdStr,
+      updated_at: new Date().toISOString(),
+    });
+
+    if (profileErr) {
+      console.error('[Bot] linkTelegramIdToUser profiles error:', profileErr);
+    }
+
+    await supabaseAdmin.auth.admin.updateUserById(userId, {
+      user_metadata: {
+        ...existingMeta,
+        account_id: accountId,
+        telegram_id: tgIdStr,
+      },
+    });
+  } catch (err) {
+    console.error('[Bot] linkTelegramIdToUser error:', err);
+  }
+}
+
+/**
+ * Supabase `profiles` va `auth.users` da foydalanuvchiga PRO status berish
+ */
+export async function setProStatusInSupabase(
+  userId: string,
+  isPro: boolean,
+  amountPaid?: number,
+  telegramId?: string | null
+) {
+  try {
+    const now = new Date();
+    const nowIso = now.toISOString();
+
     if (!isPro) {
+      await supabaseAdmin.from('profiles').update({ is_pro: false, updated_at: nowIso }).eq('id', userId);
       await supabaseAdmin.auth.admin.updateUserById(userId, {
         user_metadata: { is_pro: false },
       });
       return { success: true, expiresAt: null };
     }
 
-    // Mavjud foydalanuvchini olish
     const { data: userData } = await supabaseAdmin.auth.admin.getUserById(userId);
     const existingMeta = userData?.user?.user_metadata || {};
     const currentMonths = Number(existingMeta.pro_months_count || 0);
     const currentExpiry = existingMeta.pro_expires_at ? new Date(existingMeta.pro_expires_at) : null;
+    const accountId = existingMeta.account_id || deriveAccountId(userId);
 
-    // Yangi muddat hisoblash (+30 kun)
-    // Agar mavjud muddat kelajakda bo'lsa, unga 30 kun qo'shiladi; aks holda hozirdan 30 kun
-    let startDate = new Date();
     let newExpiryDate = new Date();
-
-    if (currentExpiry && currentExpiry > new Date()) {
+    if (currentExpiry && currentExpiry > now) {
       newExpiryDate = new Date(currentExpiry);
     }
     newExpiryDate.setDate(newExpiryDate.getDate() + 30);
+    const newExpiryIso = newExpiryDate.toISOString();
 
-    const { error } = await supabaseAdmin.auth.admin.updateUserById(userId, {
+    const { error: profileError } = await supabaseAdmin.from('profiles').upsert({
+      id: userId,
+      email: userData?.user?.email || existingMeta.email || '',
+      full_name: existingMeta.full_name || 'Foydalanuvchi',
+      account_id: accountId,
+      telegram_id: telegramId || existingMeta.telegram_id || null,
+      is_pro: true,
+      pro_activated_at: nowIso,
+      pro_until: newExpiryIso,
+      pro_months_count: currentMonths + 1,
+      pro_tokens: 1000,
+      updated_at: nowIso,
+    });
+
+    if (profileError) {
+      console.error('[Bot] Profiles PRO update error:', profileError);
+    }
+
+    const { error: authError } = await supabaseAdmin.auth.admin.updateUserById(userId, {
       user_metadata: {
+        ...existingMeta,
+        account_id: accountId,
+        telegram_id: telegramId || existingMeta.telegram_id || null,
         is_pro: true,
-        pro_started_at: existingMeta.pro_started_at || startDate.toISOString(),
-        pro_activated_at: startDate.toISOString(),
-        pro_expires_at: newExpiryDate.toISOString(),
+        pro_activated_at: nowIso,
+        pro_expires_at: newExpiryIso,
         pro_months_count: currentMonths + 1,
-        last_payment_amount: amountPaid || (currentMonths === 0 ? PRICE_FIRST_MONTH : PRICE_RENEWAL),
+        pro_tokens: 1000,
+        last_payment_amount: amountPaid || PRO_PRICE_UZS,
         payment_verified_via: 'telegram_bot',
-        payment_verified_at: new Date().toISOString(),
+        payment_verified_at: nowIso,
       },
     });
 
-    if (error) {
-      console.error('Supabase update user PRO xatosi:', error);
+    if (authError) {
+      console.error('[Bot] Supabase auth update PRO error:', authError);
       return { success: false, expiresAt: null };
     }
 
-    return { success: true, expiresAt: newExpiryDate.toISOString() };
+    return { success: true, expiresAt: newExpiryIso };
   } catch (err) {
-    console.error('setProStatusInSupabase xatosi:', err);
+    console.error('[Bot] setProStatusInSupabase error:', err);
     return { success: false, expiresAt: null };
   }
 }
 
-/**
- * Bot tilini tanlash menyusi
- */
-export async function sendLanguageSelection(chatId: number) {
+export async function sendLanguageSelection(chatId: number, startParam?: string) {
+  const suffix = startParam ? `:${startParam}` : '';
   const keyboard = {
     inline_keyboard: [
       [
-        { text: "🇺🇿 O'zbekcha", callback_data: 'lang_uz' },
-        { text: '🇷🇺 Русский', callback_data: 'lang_ru' },
-        { text: '🇬🇧 English', callback_data: 'lang_en' },
+        { text: '🇺🇿 O‘zbekcha', callback_data: `lang_uz${suffix}` },
+        { text: '🇷🇺 Русский', callback_data: `lang_ru${suffix}` },
+        { text: '🇬🇧 English', callback_data: `lang_en${suffix}` },
       ],
     ],
   };
 
-  await sendMessage(chatId, TEXTS.uz.welcome, keyboard);
+  await sendMessage(chatId, BOT_TEXTS.uz.welcome, keyboard);
 }
 
-/**
- * Akkaunt tasdiqlash menyusini ko'rsatish
- */
-export async function showAccountConfirmation(chatId: number, account: any, lang: BotLang) {
-  const t = TEXTS[lang] || TEXTS.uz;
-  const priceStr = formatUzs(account.calculatedPrice);
-  const expiresText = account.expiresAt ? formatDate(account.expiresAt) : 'Faol emas';
+export async function showAccountConfirmation(chatId: number, account: UserAccountInfo, lang: BotLang) {
+  const t = BOT_TEXTS[lang] || BOT_TEXTS.uz;
 
   const keyboard = {
     inline_keyboard: [
-      [{ text: t.btnConfirm, callback_data: 'confirm_account' }],
-      [{ text: t.btnChangeAccount, callback_data: 'change_account' }],
+      [
+        { text: t.btnConfirm, callback_data: `confirm_acc:${account.id}:${lang}` },
+        { text: t.btnReject, callback_data: `reject_acc:${lang}` },
+      ],
     ],
   };
 
   await sendMessage(
     chatId,
-    t.confirmAccount(
-      account.fullName || 'Foydalanuvchi',
-      account.email,
-      account.isPro,
-      expiresText,
-      priceStr,
-      account.isFirstTime
-    ),
+    t.confirmAccount(account.fullName || 'Foydalanuvchi', account.email, account.accountId),
     keyboard
   );
 }
 
-/**
- * Telegram Update larni qayta ishlash asosiy funksiyasi
- */
 export async function handleTelegramUpdate(update: any) {
   try {
-    // 1. Callback query (Tugma bosilganda)
+    // 1. Callback query
     if (update.callback_query) {
       const cq = update.callback_query;
       const chatId = cq.message.chat.id;
@@ -404,95 +547,115 @@ export async function handleTelegramUpdate(update: any) {
 
       await answerCallbackQuery(cq.id);
 
-      // Til tanlash
+      // A) Til tanlash (`lang_uz` yoki `lang_uz:<ID>`)
       if (data.startsWith('lang_')) {
-        const lang = data.replace('lang_', '') as BotLang;
-        updateSession(chatId, { lang, step: 'ENTER_ACCOUNT' });
-        const t = TEXTS[lang] || TEXTS.uz;
+        const [langPart, paramId] = data.split(':');
+        const lang = (langPart.replace('lang_', '') || 'uz') as BotLang;
+        const t = BOT_TEXTS[lang] || BOT_TEXTS.uz;
 
+        updateSession(chatId, { lang, step: 'ENTER_ID' });
         await sendMessage(chatId, t.langSelected);
 
-        // Agar start parametri orqali akkaunt allaqachon topilgan bo'lsa
-        if (session.accountData) {
-          await showAccountConfirmation(chatId, session.accountData, lang);
+        const lookupId = paramId || session.pendingStartParam;
+        let account = session.accountData;
+        if (!account && lookupId) {
+          account = (await findUserInSupabase(lookupId)) || undefined;
+          if (account) updateSession(chatId, { accountData: account });
+        }
+
+        if (account) {
+          updateSession(chatId, { step: 'CONFIRM_ACCOUNT' });
+          await showAccountConfirmation(chatId, account, lang);
         } else {
-          await sendMessage(chatId, t.enterEmail);
+          await sendMessage(chatId, t.enterId);
         }
         return;
       }
 
-      // Akkauntni tasdiqlash -> To'lov ma'lumotlari chiqadi
-      if (data === 'confirm_account') {
-        const t = TEXTS[session.lang] || TEXTS.uz;
-        updateSession(chatId, { step: 'WAITING_RECEIPT' });
+      // B) Akkauntni tasdiqlash (`✅ Ha, bu men`) -> Telegram ID bog'lanadi va PRO tariflar/narxlar chiqadi
+      if (data.startsWith('confirm_acc:')) {
+        const parts = data.split(':');
+        const targetUserId = parts[1] || session.accountData?.id;
+        const lang = (parts[2] as BotLang) || session.lang || 'uz';
 
-        const account = session.accountData;
-        const priceStr = account ? formatUzs(account.calculatedPrice) : formatUzs(PRICE_FIRST_MONTH);
-        const isFirst = account ? account.isFirstTime : true;
-
-        const keyboard = {
-          inline_keyboard: [
-            [{ text: t.btnChangeAccount, callback_data: 'change_account' }],
-          ],
-        };
-
-        await sendMessage(chatId, t.paymentInfo(priceStr, isFirst), keyboard);
-        return;
-      }
-
-      // Boshqa akkaunt kiritish
-      if (data === 'change_account') {
-        const t = TEXTS[session.lang] || TEXTS.uz;
-        updateSession(chatId, { step: 'ENTER_ACCOUNT', accountData: undefined });
-        await sendMessage(chatId, t.enterEmail);
-        return;
-      }
-
-      // ADMIN: PRO faollashtirish (approve_pro_{userId}_{amount})
-      if (data.startsWith('approve_pro_')) {
-        const parts = data.replace('approve_pro_', '').split('_');
-        const targetUserId = parts[0];
-        const amountPaid = parts.length > 1 ? Number(parts[1]) : PRICE_FIRST_MONTH;
-
-        const res = await setProStatusInSupabase(targetUserId, true, amountPaid);
-
-        if (res.success && res.expiresAt) {
-          const expiresFormatted = formatDate(res.expiresAt);
-
-          await editMessageText(
-            chatId,
-            cq.message.message_id,
-            `${cq.message.text || cq.message.caption || ''}\n\n✅ <b>ADMIN TASDIQLADI: PRO 30 KUNGA FAOLLASHTIRILDI!</b>\n📅 <b>Amal qilish muddati:</b> ${expiresFormatted} gacha`
-          );
-
-          // Foydalanuvchiga Telegramda bildirishnoma yuborish
-          Array.from(sessionsMap.entries()).forEach(async ([userChatId, s]) => {
-            if (s.accountData?.id === targetUserId) {
-              const langKey = (s.lang || 'uz') as BotLang;
-              const t = TEXTS[langKey] || TEXTS.uz;
-              await sendMessage(userChatId, t.proApprovedUser(expiresFormatted));
-            }
-          });
+        if (targetUserId && !session.accountData) {
+          const found = await findUserInSupabase(targetUserId);
+          if (found) updateSession(chatId, { accountData: found });
         }
+
+        if (targetUserId) {
+          await linkTelegramIdToUser(targetUserId, chatId);
+        }
+
+        const t = BOT_TEXTS[lang] || BOT_TEXTS.uz;
+        updateSession(chatId, { lang, step: 'WAITING_RECEIPT' });
+
+        await sendMessage(chatId, t.paymentInfo(formatUzs(PRO_PRICE_UZS)));
         return;
       }
 
-      // ADMIN: PRO rad etish
-      if (data.startsWith('reject_pro_')) {
-        const targetUserId = data.replace('reject_pro_', '');
-        await editMessageText(
-          chatId,
-          cq.message.message_id,
-          `${cq.message.text || cq.message.caption || ''}\n\n❌ <b>ADMIN RAD ETDI!</b>`
-        );
-
-        Array.from(sessionsMap.entries()).forEach(async ([userChatId, s]) => {
-          if (s.accountData?.id === targetUserId) {
-            const langKey = (s.lang || 'uz') as BotLang;
-            const t = TEXTS[langKey] || TEXTS.uz;
-            await sendMessage(userChatId, t.proRejectedUser);
-          }
+      // C) `❌ Yo'q, boshqa ID` -> qayta ID so'rash
+      if (data.startsWith('reject_acc:')) {
+        const lang = (data.split(':')[1] as BotLang) || session.lang || 'uz';
+        const t = BOT_TEXTS[lang] || BOT_TEXTS.uz;
+        updateSession(chatId, {
+          lang,
+          step: 'ENTER_ID',
+          accountData: undefined,
+          pendingStartParam: undefined,
         });
+        await sendMessage(chatId, t.retryIdMsg);
+        return;
+      }
+
+      // D) ADMIN: Tasdiqlash
+      if (data.startsWith('approve_')) {
+        const clean = data.replace('approve_pro_', '').replace('approve_', '');
+        const parts = clean.split('_');
+        const targetUserId = parts[0];
+        const userTgId = parts[1] && /^\d+$/.test(parts[1]) ? parts[1] : null;
+        const userLang = (parts[2] as BotLang) || 'uz';
+
+        const res = await setProStatusInSupabase(targetUserId, true, PRO_PRICE_UZS, userTgId);
+
+        if (res.success) {
+          const originalText = cq.message.caption || cq.message.text || '';
+          const updatedText = `${originalText}\n\n✅ <b>Tasdiqlandi</b>`;
+
+          if (cq.message.photo) {
+            await editMessageCaption(chatId, cq.message.message_id, updatedText, { inline_keyboard: [] });
+          } else {
+            await editMessageText(chatId, cq.message.message_id, updatedText, { inline_keyboard: [] });
+          }
+
+          if (userTgId) {
+            const t = BOT_TEXTS[userLang] || BOT_TEXTS.uz;
+            await sendMessage(userTgId, t.proApprovedUser);
+          }
+        }
+        return;
+      }
+
+      // E) ADMIN: Rad etish
+      if (data.startsWith('reject_')) {
+        const clean = data.replace('reject_pro_', '').replace('reject_', '');
+        const parts = clean.split('_');
+        const userTgId = parts[1] && /^\d+$/.test(parts[1]) ? parts[1] : null;
+        const userLang = (parts[2] as BotLang) || 'uz';
+
+        const originalText = cq.message.caption || cq.message.text || '';
+        const updatedText = `${originalText}\n\n❌ <b>Rad etildi</b>`;
+
+        if (cq.message.photo) {
+          await editMessageCaption(chatId, cq.message.message_id, updatedText, { inline_keyboard: [] });
+        } else {
+          await editMessageText(chatId, cq.message.message_id, updatedText, { inline_keyboard: [] });
+        }
+
+        if (userTgId) {
+          const t = BOT_TEXTS[userLang] || BOT_TEXTS.uz;
+          await sendMessage(userTgId, t.proRejectedUser);
+        }
         return;
       }
 
@@ -506,102 +669,97 @@ export async function handleTelegramUpdate(update: any) {
       const text = msg.text ? msg.text.trim() : '';
       const session = getSession(chatId);
       const lang = session.lang || 'uz';
-      const t = TEXTS[lang] || TEXTS.uz;
+      const t = BOT_TEXTS[lang] || BOT_TEXTS.uz;
 
-      // /start komandasi (deep-link ?start=USER_ID)
+      await saveAdminChatIdIfMatch(msg);
+
       if (text.startsWith('/start')) {
         const parts = text.split(' ');
         const startParam = parts.length > 1 ? parts[1].trim() : '';
 
         if (startParam) {
-          let decodedParam = startParam;
-          try {
-            if (!startParam.includes('@') && !startParam.includes('-')) {
-              decodedParam = Buffer.from(startParam, 'base64').toString('utf-8');
-            }
-          } catch (e) {}
-
-          const user = await findUserInSupabase(decodedParam);
-          if (user) {
-            updateSession(chatId, { accountData: user });
-          }
+          const user = await findUserInSupabase(startParam);
+          updateSession(chatId, {
+            pendingStartParam: startParam,
+            accountData: user || undefined,
+          });
+          await sendLanguageSelection(chatId, user ? user.accountId : startParam);
+        } else {
+          updateSession(chatId, { pendingStartParam: undefined, accountData: undefined });
+          await sendLanguageSelection(chatId);
         }
-
-        // Har doim avval til tanlashni ko'rsatamiz
-        await sendLanguageSelection(chatId);
         return;
       }
 
-      // /lang komandasi
       if (text === '/lang' || text === '/language') {
-        await sendLanguageSelection(chatId);
+        await sendLanguageSelection(chatId, session.accountData?.accountId || session.pendingStartParam);
         return;
       }
 
-      // /admin komandasi
       if (text === '/admin' || text === '/setadmin') {
         dynamicAdminChatId = chatId;
+        try {
+          await supabaseAdmin.from('bot_settings').upsert({
+            key: 'admin_chat_id',
+            value: String(chatId),
+            updated_at: new Date().toISOString(),
+          });
+        } catch (e) {}
         await sendMessage(
           chatId,
-          `👑 <b>Siz SolarGrid bosh administratorisiz!</b>\n\nAdmin ID: <code>${chatId}</code>\nBarcha yangi to'lov cheklari ushbu chatga keladi.`
+          `👑 <b>Siz SolarGrid bosh administratorisiz!</b>\n\nAdmin ID: <code>${chatId}</code>\nBarcha yangi to‘lov cheklari ushbu chatga keladi.`
         );
         return;
       }
 
       // Rasm (To'lov cheki) yuborilganda
       if (msg.photo && msg.photo.length > 0) {
-        const photo = msg.photo[msg.photo.length - 1]; // Eng sifatli rasm
-        const photoFileId = photo.file_id;
-
+        const photoFileId = msg.photo[msg.photo.length - 1].file_id;
         const currentAccount = session.accountData;
         const senderName = msg.from?.first_name || 'Foydalanuvchi';
         const senderUsername = msg.from?.username ? `@${msg.from.username}` : "Username yo'q";
 
         await sendMessage(chatId, t.receiptReceived);
 
-        const priceAmount = currentAccount?.calculatedPrice || PRICE_FIRST_MONTH;
-        const priceStr = formatUzs(priceAmount);
-        const tariffLabel = currentAccount?.isFirstTime
-          ? "🔥 1-Oylik Boshlang'ich Tarif (Start narx)"
-          : "🔄 Keyingi Oy (Obunani uzaytirish)";
-
-        // Adminga (ID: 2067464475) chekni yuborish
+        const targetUserId = currentAccount?.id || 'unknown';
         const adminCaption =
-          `🔔 <b>YANGI TO'LOV CHEKI KELDI!</b>\n\n` +
+          `🔔 <b>YANGI TO‘LOV CHEKI KELDI!</b>\n\n` +
           `👤 <b>Telegram:</b> ${senderName} (${senderUsername})\n` +
-          `🆔 <b>Telegram Chat ID:</b> <code>${chatId}</code>\n\n` +
+          `🆔 <b>Telegram ID:</b> <code>${chatId}</code>\n\n` +
           `🌐 <b>SolarGrid Akkaunt:</b>\n` +
+          `🆔 <b>Account ID:</b> <code>${currentAccount?.accountId || "Noma'lum"}</code>\n` +
           `👤 <b>Ism:</b> ${currentAccount?.fullName || "Ko'rsatilmagan"}\n` +
-          `📧 <b>Email:</b> <code>${currentAccount?.email || "Ko'rsatilmagan"}</code>\n` +
-          `🆔 <b>User ID:</b> <code>${currentAccount?.id || "Noma'lum"}</code>\n\n` +
-          `💰 <b>Hisoblangan summa:</b> <b>${priceStr}</b>\n` +
-          `📊 <b>Tarif turi:</b> ${tariffLabel}\n` +
+          `📧 <b>Email:</b> <code>${currentAccount?.email || "Ko'rsatilmagan"}</code>\n\n` +
+          `💰 <b>Tarif narxi:</b> <b>${formatUzs(PRO_PRICE_UZS)}</b>\n` +
           `💳 <b>Karta:</b> ${PAYMENT_CARD} (${PAYMENT_CARD_HOLDER})\n\n` +
-          `Iltimos, to'lovni tekshirib tasdiqlang:`;
+          `Iltimos, to‘lovni tekshirib tasdiqlang:`;
 
-        const inlineKeyboard = {
+        const targetAdminId = await getAdminChatId();
+        await sendPhoto(targetAdminId, photoFileId, adminCaption, {
           inline_keyboard: [
             [
               {
-                text: '✅ Tasdiqlash (PRO faollashtirish)',
-                callback_data: `approve_pro_${currentAccount?.id || 'unknown'}_${priceAmount}`,
+                text: '✅ Tasdiqlash',
+                callback_data: `approve_${targetUserId}_${chatId}_${lang}`,
               },
               {
                 text: '❌ Rad etish',
-                callback_data: `reject_pro_${currentAccount?.id || 'unknown'}`,
+                callback_data: `reject_${targetUserId}_${chatId}_${lang}`,
               },
             ],
           ],
-        };
-
-        const targetAdminId = dynamicAdminChatId || '2067464475';
-        await sendPhoto(targetAdminId, photoFileId, adminCaption, inlineKeyboard);
+        });
         updateSession(chatId, { step: 'COMPLETED' });
         return;
       }
 
-      // Matnli xabar kelganda (Email yoki ID qidirish)
+      // Matnli xabar kelganda (Account ID qidirish)
       if (text) {
+        if (session.step === 'WAITING_RECEIPT') {
+          await sendMessage(chatId, t.sendPhotoReminder);
+          return;
+        }
+
         const found = await findUserInSupabase(text);
         if (!found) {
           await sendMessage(chatId, t.notFound(text));
@@ -609,7 +767,6 @@ export async function handleTelegramUpdate(update: any) {
           updateSession(chatId, { accountData: found, step: 'CONFIRM_ACCOUNT' });
           await showAccountConfirmation(chatId, found, lang);
         }
-        return;
       }
     }
   } catch (error) {

@@ -101,16 +101,72 @@ export function clearStoredUserSession(): void {
 }
 
 /**
- * Foydalanuvchi profilini tahrirlash (Ism va Avatar rasmi)
+ * Foydalanuvchi uchun unikal va oson nusxalanadigan Account ID (SG-XXXXXX) olish
+ */
+export function getUserAccountId(user: any): string {
+  if (!user?.id) return '';
+  if (user.user_metadata?.account_id) {
+    return String(user.user_metadata.account_id).toUpperCase();
+  }
+  return `SG-${String(user.id).replace(/-/g, '').slice(0, 6).toUpperCase()}`;
+}
+
+/**
+ * Supabase `profiles` jadvalida foydalanuvchi qatori va Account ID mavjudligini kafolatlash
+ */
+export async function ensureUserProfile(user: any): Promise<string | null> {
+  if (!user?.id) return null;
+  const accountId = getUserAccountId(user);
+
+  try {
+    const { data: existing } = await supabase
+      .from('profiles')
+      .select('id, account_id')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    const finalAccountId = existing?.account_id || accountId;
+
+    await supabase.from('profiles').upsert(
+      {
+        id: user.id,
+        email: user.email || '',
+        full_name: user.user_metadata?.full_name || 'Foydalanuvchi',
+        avatar_url: user.user_metadata?.avatar_url || null,
+        account_id: finalAccountId,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+
+    if (!user.user_metadata?.account_id || user.user_metadata.account_id !== finalAccountId) {
+      await supabase.auth.updateUser({
+        data: { account_id: finalAccountId },
+      });
+    }
+
+    return finalAccountId;
+  } catch (e) {
+    return accountId;
+  }
+}
+
+/**
+ * Foydalanuvchi profilini tahrirlash (Ism, Avatar rasmi va profiles jadvalini yangilash)
  */
 export async function updateUserProfile(data: {
   fullName?: string;
   avatarUrl?: string;
 }): Promise<{ success: boolean; user?: any; error?: string }> {
   try {
+    const { data: currentAuth } = await supabase.auth.getUser();
+    const currentUser = currentAuth?.user;
+    const accountId = getUserAccountId(currentUser);
+
     const metadataUpdate: Record<string, any> = {};
     if (data.fullName !== undefined) metadataUpdate.full_name = data.fullName.trim();
     if (data.avatarUrl !== undefined) metadataUpdate.avatar_url = data.avatarUrl.trim();
+    if (accountId) metadataUpdate.account_id = accountId;
 
     const { data: result, error } = await supabase.auth.updateUser({
       data: metadataUpdate,
@@ -120,9 +176,32 @@ export async function updateUserProfile(data: {
       return { success: false, error: error.message };
     }
 
-    if (result.user) {
-      saveStoredUserSession(result.user);
-      return { success: true, user: result.user };
+    const updatedUser = result.user || currentUser;
+    if (updatedUser?.id) {
+      try {
+        await supabase.from('profiles').upsert(
+          {
+            id: updatedUser.id,
+            email: updatedUser.email || '',
+            full_name:
+              data.fullName !== undefined
+                ? data.fullName.trim()
+                : updatedUser.user_metadata?.full_name || 'Foydalanuvchi',
+            avatar_url:
+              data.avatarUrl !== undefined
+                ? data.avatarUrl.trim()
+                : updatedUser.user_metadata?.avatar_url || null,
+            account_id: getUserAccountId(updatedUser),
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'id' }
+        );
+      } catch (dbErr) {
+        console.warn('Profiles jadvalini yangilashda ogohlantirish:', dbErr);
+      }
+
+      saveStoredUserSession(updatedUser);
+      return { success: true, user: updatedUser };
     }
 
     return { success: true };
@@ -173,13 +252,13 @@ export async function getUserProDetails(userId?: string): Promise<ProDetails> {
     try {
       const { data: profile } = await supabase
         .from('profiles')
-        .select('is_pro, pro_expires_at, pro_months_count, pro_tokens')
+        .select('is_pro, pro_until, pro_months_count, pro_tokens')
         .eq('id', userId)
         .maybeSingle();
 
       if (profile) {
         if (profile.is_pro !== undefined) rawIsPro = !!profile.is_pro;
-        if (profile.pro_expires_at) expiresAtStr = profile.pro_expires_at;
+        if (profile.pro_until) expiresAtStr = profile.pro_until;
         if (profile.pro_months_count) monthsCount = Number(profile.pro_months_count);
         if (profile.pro_tokens) tokens = Number(profile.pro_tokens);
       }
@@ -310,7 +389,8 @@ export async function activateProStatus(
       await supabase.from('profiles').upsert({
         id: userId,
         is_pro: true,
-        pro_expires_at: expiresAtStr,
+        pro_activated_at: new Date().toISOString(),
+        pro_until: expiresAtStr,
         pro_months_count: currentMonths,
         pro_tokens: 1000,
         updated_at: new Date().toISOString(),

@@ -87,10 +87,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         // To'g'ridan-to'g'ri Supabase Client orqali xavfsiz ro'yxatdan o'tish
         // (Serverdagi "Bearer token" xatosini butunlay bartaraf etadi)
+        const redirectUrl =
+          typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : undefined;
+
         const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
           email: cleanEmail,
           password,
           options: {
+            emailRedirectTo: redirectUrl,
             data: {
               full_name: cleanName,
               is_pro: false,
@@ -179,9 +183,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     setResending(true);
     try {
+      const redirectUrl =
+        typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : undefined;
+
       const { error } = await supabase.auth.resend({
         type: 'signup',
         email: cleanEmail,
+        options: {
+          emailRedirectTo: redirectUrl,
+        },
       });
 
       if (error) {

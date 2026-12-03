@@ -79,7 +79,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
   useEffect(() => {
     fitToScreen();
-  }, [roof.width, roof.height, fitToScreen]);
+  }, [roof.id, roof.width, roof.height, fitToScreen]);
 
   // Ekran koordinatasidan tom koordinatasiga (sm ga) o'girish
   const screenToRoof = useCallback(
@@ -659,6 +659,13 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         <span className="text-gray-300 dark:text-navy-700">|</span>
         <span className="text-amber-600 dark:text-amber-400 font-bold">Kronshteyn: {roof.tiltAngle || 30}°</span>
       </div>
+
+      {/* Bo'sh tom ko'rsatmasi */}
+      {panels.length === 0 && (
+        <div className="absolute bottom-32 left-1/2 -translate-x-1/2 z-10 bg-white/95 dark:bg-navy-900/95 backdrop-blur-md px-4 py-2 rounded-2xl border border-amber-300 dark:border-amber-700 shadow-md text-xs font-semibold text-navy-800 dark:text-cream-100 pointer-events-none whitespace-nowrap">
+          🏠 <strong className="text-amber-600 dark:text-amber-400">{roof.name || 'Ushbu tom'}</strong> bo&apos;sh — pastki katalogdan panel qo&apos;shing
+        </div>
+      )}
 
       {/* Ogohlantirish xabari */}
       {hasCollision && (
