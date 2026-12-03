@@ -308,29 +308,27 @@ export async function findUserInSupabase(term: string): Promise<UserAccountInfo 
     if (!rawTerm) return null;
 
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
-      console.error('[Bot] SUPABASE_SERVICE_ROLE_KEY is not set in environment variables!');
+      console.error('[Bot] SUPABASE_SERVICE_ROLE_KEY is missing in environment variables!');
     }
 
-    const upperTerm = rawTerm.toUpperCase();
-    const normalizedSgId = upperTerm.startsWith('SG-') ? upperTerm : `SG-${upperTerm}`;
+    const normalizedId = rawTerm.toUpperCase();
+    const sgId = normalizedId.startsWith('SG-') ? normalizedId : `SG-${normalizedId}`;
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawTerm);
 
-    // 1. `profiles` jadvalidan account_id yoki id bo'yicha qidirish
+    // 1. `public.profiles` jadvalidan `account_id` (yoki `id`) bo'yicha qidirish
     const { data: profile, error: profileError } = isUuid
       ? await supabaseAdmin.from('profiles').select('*').eq('id', rawTerm.toLowerCase()).maybeSingle()
-      : await supabaseAdmin
-          .from('profiles')
-          .select('*')
-          .or(`account_id.ilike.${upperTerm},account_id.ilike.${normalizedSgId}`)
-          .maybeSingle();
+      : await supabaseAdmin.from('profiles').select('*').ilike('account_id', sgId).maybeSingle();
 
     if (profileError) {
-      console.error('[Bot] Supabase profiles query error:', {
-        message: profileError.message,
+      console.error('[Bot] Supabase query error on table "public.profiles" (column "account_id"):', {
+        table: 'public.profiles',
+        column: isUuid ? 'id' : 'account_id',
+        queriedValue: isUuid ? rawTerm.toLowerCase() : sgId,
         code: profileError.code,
+        message: profileError.message,
         details: profileError.details,
         hint: profileError.hint,
-        term: rawTerm,
       });
     }
 
@@ -358,17 +356,19 @@ export async function findUserInSupabase(term: string): Promise<UserAccountInfo 
 
     const matched = data.users.find((u) => {
       const derived = deriveAccountId(u.id);
-      const metaId = String(u.user_metadata?.account_id || '').toUpperCase();
+      const metaId = String(u.user_metadata?.account_id || '').trim().toUpperCase();
       return (
         u.id.toLowerCase() === rawTerm.toLowerCase() ||
-        derived === upperTerm ||
-        derived === normalizedSgId ||
-        (metaId && (metaId === upperTerm || metaId === normalizedSgId))
+        derived === normalizedId ||
+        derived === sgId ||
+        (metaId && (metaId === normalizedId || metaId === sgId))
       );
     });
 
     if (!matched) {
-      console.warn(`[Bot] User not found for Account ID: "${rawTerm}"`);
+      console.warn(
+        `[Bot] User not found in public.profiles (account_id="${sgId}") or auth.users for input "${rawTerm}"`
+      );
       return null;
     }
 

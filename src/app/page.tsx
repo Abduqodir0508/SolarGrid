@@ -150,6 +150,7 @@ export default function SolarGridApp() {
       saveStoredUserSession(user);
 
       if (user) {
+        ensureUserProfile(user);
         refreshPro(user.id);
       } else {
         refreshPro();
@@ -868,6 +869,7 @@ export default function SolarGridApp() {
           setCurrentUser(user);
           saveStoredUserSession(user);
           if (user) {
+            ensureUserProfile(user);
             refreshPro(user.id);
           } else {
             refreshPro();

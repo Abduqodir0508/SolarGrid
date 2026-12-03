@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { EmailOtpType } from '@supabase/supabase-js';
-import { supabase, saveStoredUserSession } from '@/lib/supabase';
+import { supabase, saveStoredUserSession, ensureUserProfile } from '@/lib/supabase';
 import { Loader2, CheckCircle2, AlertCircle, Sun } from 'lucide-react';
 
 export default function AuthCallbackPage() {
@@ -67,6 +67,7 @@ export default function AuthCallbackPage() {
 
         if (sessionUser) {
           saveStoredUserSession(sessionUser);
+          await ensureUserProfile(sessionUser);
           if (!active) return;
           setStatus('success');
           setMessage('Email muvaffaqiyatli tasdiqlandi! Akkauntingizga kirilmoqda...');
