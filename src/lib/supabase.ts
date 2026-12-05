@@ -46,6 +46,36 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   },
 });
 
+/**
+ * Auth (email tasdiqlash / callback) uchun dinamik Redirect URL qaytaradi.
+ * Production (Vercel) da joriy domen yoki NEXT_PUBLIC_SITE_URL ishlatiladi;
+ * localhost faqat local development muhitida ishlatiladi.
+ */
+export function getAuthRedirectUrl(path = '/auth/callback'): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const envSiteUrl = (process.env.NEXT_PUBLIC_SITE_URL || '').trim().replace(/\/+$/, '');
+
+  if (typeof window !== 'undefined') {
+    const { origin, hostname } = window.location;
+    const isLocalhost = hostname === 'localhost' || hostname === '127.0.0.1';
+    if (!isLocalhost) {
+      return `${origin.replace(/\/+$/, '')}${normalizedPath}`;
+    }
+    if (envSiteUrl && !envSiteUrl.includes('localhost')) {
+      return `${origin.replace(/\/+$/, '')}${normalizedPath}`;
+    }
+    return `${origin.replace(/\/+$/, '')}${normalizedPath}`;
+  }
+
+  if (envSiteUrl) {
+    return `${envSiteUrl}${normalizedPath}`;
+  }
+  if (process.env.VERCEL_URL) {
+    return `https://${process.env.VERCEL_URL.replace(/\/+$/, '')}${normalizedPath}`;
+  }
+  return `https://solargrid-uz.vercel.app${normalizedPath}`;
+}
+
 // Eski noto'g'ri global pro kalitlarini xavfsiz tozalash
 if (typeof window !== 'undefined') {
   try {

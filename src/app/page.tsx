@@ -123,6 +123,27 @@ export default function SolarGridApp() {
       refreshPro(cachedUser.id);
     }
 
+    // Agar tasdiqlash havolasi to'g'ridan-to'g'ri "/" ga tushsa (?code=... yoki ?token_hash=...)
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      const code = url.searchParams.get('code');
+      const tokenHash = url.searchParams.get('token_hash');
+      const type = url.searchParams.get('type') as any;
+
+      if (code) {
+        supabase.auth.exchangeCodeForSession(code).finally(() => {
+          url.searchParams.delete('code');
+          window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+        });
+      } else if (tokenHash && type) {
+        supabase.auth.verifyOtp({ token_hash: tokenHash, type }).finally(() => {
+          url.searchParams.delete('token_hash');
+          url.searchParams.delete('type');
+          window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+        });
+      }
+    }
+
     supabase.auth.getSession().then(({ data: { session } }) => {
       const user = session?.user || null;
       setCurrentUser(user);

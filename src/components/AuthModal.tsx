@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { supabase, saveStoredUserSession, clearStoredUserSession } from '@/lib/supabase';
+import { supabase, saveStoredUserSession, clearStoredUserSession, getAuthRedirectUrl } from '@/lib/supabase';
 import {
   X,
   User,
@@ -87,8 +87,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         // To'g'ridan-to'g'ri Supabase Client orqali xavfsiz ro'yxatdan o'tish
         // (Serverdagi "Bearer token" xatosini butunlay bartaraf etadi)
-        const redirectUrl =
-          typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : undefined;
+        const redirectUrl = getAuthRedirectUrl('/auth/callback');
 
         const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
           email: cleanEmail,
@@ -183,8 +182,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     setResending(true);
     try {
-      const redirectUrl =
-        typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : undefined;
+      const redirectUrl = getAuthRedirectUrl('/auth/callback');
 
       const { error } = await supabase.auth.resend({
         type: 'signup',
