@@ -54,8 +54,8 @@ import { AuthModal } from '@/components/AuthModal';
 import { ProfileSettingsModal } from '@/components/ProfileSettingsModal';
 
 export default function SolarGridApp() {
-  // 1. Supabase Auth va PRO holatlari (Sessiyani F5 / Refresh da zudlik bilan tiklash)
-  const [currentUser, setCurrentUser] = useState<any>(() => getStoredUserSession());
+  // 1. Supabase Auth va PRO holatlari (SSR va Client hydration mosligi uchun null dan boshlanadi)
+  const [currentUser, setCurrentUser] = useState<any>(null);
   const [isPro, setIsPro] = useState<boolean>(false);
   const [proDetails, setProDetails] = useState<ProDetails | null>(null);
   const [proAlertBanner, setProAlertBanner] = useState<string | null>(null);

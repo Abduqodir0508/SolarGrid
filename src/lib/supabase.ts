@@ -139,53 +139,82 @@ export function toNullableBigInt(value: unknown): number | null {
   return Number.isSafeInteger(num) && num > 0 ? num : null;
 }
 
+function isMinimalUsersSchemaCached(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return sessionStorage.getItem('solargrid_users_minimal_schema') === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markMinimalUsersSchema(isMinimal: boolean) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (isMinimal) {
+      sessionStorage.setItem('solargrid_users_minimal_schema', '1');
+    } else {
+      sessionStorage.removeItem('solargrid_users_minimal_schema');
+    }
+  } catch {}
+}
+
 /**
- * `public.users` jadvaliga xavfsiz upsert (qo'shimcha ustunlar hali qo'shilmagan bo'lsa minimal sxemaga tushadi)
+ * `public.users` jadvaliga xavfsiz upsert:
+ * - Bo'sh telegram_id uchun har doim null yuboradi
+ * - Bazada faqat (account_id, telegram_id, plan) bo'lsa, 400 xatosini takrorlamasdan minimal sxemada saqlaydi
  */
-async function upsertPublicUserRow(payload: {
-  account_id: string;
-  user_id?: string | null;
-  email?: string | null;
-  full_name?: string | null;
-  plan?: string;
-  telegram_id?: unknown;
-  is_pro?: boolean;
-  pro_until?: string | null;
-  pro_months_count?: number;
-  pro_tokens?: number;
-}) {
+async function upsertPublicUserRow(
+  payload: {
+    account_id: string;
+    email?: string | null;
+    full_name?: string | null;
+    plan?: string;
+    telegram_id?: unknown;
+    is_pro?: boolean;
+  },
+  forceMinimal?: boolean
+) {
   const safeTelegramId = toNullableBigInt(payload.telegram_id);
   const safePlan = payload.plan || (payload.is_pro ? 'PRO' : 'Standart');
 
-  const fullRow: Record<string, any> = {
+  const minimalRow = {
     account_id: payload.account_id,
     telegram_id: safeTelegramId,
     plan: safePlan,
   };
-  if (payload.user_id !== undefined) fullRow.user_id = payload.user_id;
-  if (payload.email !== undefined) fullRow.email = payload.email || null;
-  if (payload.full_name !== undefined) fullRow.full_name = payload.full_name || null;
-  if (payload.is_pro !== undefined) fullRow.is_pro = payload.is_pro;
-  if (payload.pro_until !== undefined) fullRow.pro_until = payload.pro_until;
-  if (payload.pro_months_count !== undefined) fullRow.pro_months_count = payload.pro_months_count;
-  if (payload.pro_tokens !== undefined) fullRow.pro_tokens = payload.pro_tokens;
-  fullRow.updated_at = new Date().toISOString();
 
-  const { error } = await supabase.from('users').upsert(fullRow, { onConflict: 'account_id' });
-  if (error && (error.code === 'PGRST204' || String(error.message || '').includes('schema cache'))) {
-    const { error: minErr } = await supabase.from('users').upsert(
-      {
-        account_id: payload.account_id,
-        telegram_id: safeTelegramId,
-        plan: safePlan,
-      },
-      { onConflict: 'account_id' }
-    );
+  if (forceMinimal || isMinimalUsersSchemaCached()) {
+    const { error: minErr } = await supabase
+      .from('users')
+      .upsert(minimalRow, { onConflict: 'account_id' });
     if (minErr) {
-      console.warn('public.users minimal upsert xatosi:', minErr);
+      console.warn('public.users minimal upsert xatosi:', minErr.message);
+    }
+    return;
+  }
+
+  const extendedRow: Record<string, any> = {
+    ...minimalRow,
+    email: payload.email || null,
+    full_name: payload.full_name || null,
+    updated_at: new Date().toISOString(),
+  };
+
+  const { error } = await supabase
+    .from('users')
+    .upsert(extendedRow, { onConflict: 'account_id' });
+
+  if (error && (error.code === 'PGRST204' || String(error.message || '').includes('schema cache'))) {
+    markMinimalUsersSchema(true);
+    const { error: minErr } = await supabase
+      .from('users')
+      .upsert(minimalRow, { onConflict: 'account_id' });
+    if (minErr) {
+      console.warn('public.users minimal upsert xatosi:', minErr.message);
     }
   } else if (error) {
-    console.warn('public.users upsert xatosi:', error);
+    console.warn('public.users upsert xatosi:', error.message);
   }
 }
 
@@ -210,9 +239,16 @@ export async function ensureUserProfile(user: any): Promise<string | null> {
   try {
     const { data: existing } = await supabase
       .from('users')
-      .select('account_id, telegram_id, plan')
+      .select('*')
       .eq('account_id', accountId)
       .maybeSingle();
+
+    const hasExtendedCols = existing ? 'email' in existing : false;
+    if (existing && !hasExtendedCols) {
+      markMinimalUsersSchema(true);
+    } else if (existing && hasExtendedCols) {
+      markMinimalUsersSchema(false);
+    }
 
     const finalAccountId = existing?.account_id || accountId;
     const isProMeta = !!user.user_metadata?.is_pro;
@@ -221,16 +257,17 @@ export async function ensureUserProfile(user: any): Promise<string | null> {
       existing?.telegram_id ?? user.user_metadata?.telegram_id
     );
 
-    await upsertPublicUserRow({
-      account_id: finalAccountId,
-      user_id: user.id,
-      email: user.email || null,
-      full_name: user.user_metadata?.full_name || 'Foydalanuvchi',
-      plan: finalPlan,
-      telegram_id: finalTelegramId,
-      is_pro: finalPlan.toUpperCase() === 'PRO' || isProMeta,
-      pro_until: user.user_metadata?.pro_expires_at || null,
-    });
+    await upsertPublicUserRow(
+      {
+        account_id: finalAccountId,
+        email: user.email || null,
+        full_name: user.user_metadata?.full_name || 'Foydalanuvchi',
+        plan: finalPlan,
+        telegram_id: finalTelegramId,
+        is_pro: finalPlan.toUpperCase() === 'PRO' || isProMeta,
+      },
+      existing ? !hasExtendedCols : undefined
+    );
 
     if (!user.user_metadata?.account_id || user.user_metadata.account_id !== finalAccountId) {
       await supabase.auth.updateUser({
@@ -274,7 +311,6 @@ export async function updateUserProfile(data: {
       try {
         await upsertPublicUserRow({
           account_id: getUserAccountId(updatedUser),
-          user_id: updatedUser.id,
           email: updatedUser.email || null,
           full_name:
             data.fullName !== undefined
@@ -486,15 +522,11 @@ export async function activateProStatus(
       const accountId = user ? getUserAccountId(user) : `SG-${String(userId).replace(/-/g, '').slice(0, 6).toUpperCase()}`;
       await upsertPublicUserRow({
         account_id: accountId,
-        user_id: userId,
         email: user?.email || null,
         full_name: user?.user_metadata?.full_name || null,
         plan: 'PRO',
         telegram_id: toNullableBigInt(user?.user_metadata?.telegram_id),
         is_pro: true,
-        pro_until: expiresAtStr,
-        pro_months_count: currentMonths,
-        pro_tokens: 1000,
       });
     } catch (dbErr) {
       console.warn('Users jadvaliga yozishda eslatma:', dbErr);
@@ -507,11 +539,31 @@ export async function activateProStatus(
   }
 }
 
+function isProjectsTableMissing(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return sessionStorage.getItem('solargrid_projects_table_missing') === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markProjectsTableMissing(error: any) {
+  if (typeof window === 'undefined' || !error) return;
+  const code = String(error.code || '');
+  const msg = String(error.message || '').toLowerCase();
+  if (code === 'PGRST205' || code === '42P01' || msg.includes('schema cache') || msg.includes('not found')) {
+    try {
+      sessionStorage.setItem('solargrid_projects_table_missing', '1');
+    } catch {}
+  }
+}
+
 /**
  * Loyihalarni Supabase bulut bazasiga sinxronizatsiya qilish (Multi-Roof qo'llab-quvvatlanadi)
  */
 export async function syncProjectsToCloud(userId: string, projects: ProjectData[]): Promise<boolean> {
-  if (!userId || !projects || projects.length === 0) return false;
+  if (!userId || !projects || projects.length === 0 || isProjectsTableMissing()) return false;
 
   try {
     const payload = projects.map((p) => ({
@@ -530,12 +582,11 @@ export async function syncProjectsToCloud(userId: string, projects: ProjectData[
 
     const { error } = await supabase.from('projects').upsert(payload, { onConflict: 'id' });
     if (error) {
-      console.warn('Supabase projects jadvaliga yozishda ogohlantirish:', error.message);
+      markProjectsTableMissing(error);
       return false;
     }
     return true;
-  } catch (err) {
-    console.warn('Bulutga sinxronlashda xatolik:', err);
+  } catch {
     return false;
   }
 }
@@ -577,7 +628,7 @@ export function ensureProjectRoofsFromData(item: any): ProjectData {
 }
 
 export async function fetchProjectsFromCloud(userId: string): Promise<ProjectData[] | null> {
-  if (!userId) return null;
+  if (!userId || isProjectsTableMissing()) return null;
 
   try {
     const { data, error } = await supabase
@@ -586,11 +637,14 @@ export async function fetchProjectsFromCloud(userId: string): Promise<ProjectDat
       .eq('user_id', userId)
       .order('updated_at', { ascending: false });
 
-    if (error || !data || data.length === 0) return null;
+    if (error) {
+      markProjectsTableMissing(error);
+      return null;
+    }
+    if (!data || data.length === 0) return null;
 
     return data.map((item: any) => ensureProjectRoofsFromData(item));
-  } catch (err) {
-    console.warn('Bulutdan loyihalarni olishda xatolik:', err);
+  } catch {
     return null;
   }
 }
