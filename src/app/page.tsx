@@ -25,6 +25,7 @@ import {
 } from '@/utils/shareState';
 import {
   supabase,
+  getUserAccountId,
   getUserProStatus,
   getUserProDetails,
   ProDetails,
@@ -163,6 +164,7 @@ export default function SolarGridApp() {
   // 4b. Supabase Realtime: Admin Telegram botda tasdiqlashi bilan saytda darhol PRO yoqiladi
   useEffect(() => {
     if (!currentUser?.id) return;
+    const accountId = getUserAccountId(currentUser);
 
     const channel = supabase
       .channel(`pro-status-${currentUser.id}`)
@@ -171,8 +173,8 @@ export default function SolarGridApp() {
         {
           event: '*',
           schema: 'public',
-          table: 'profiles',
-          filter: `id=eq.${currentUser.id}`,
+          table: 'users',
+          filter: `account_id=eq.${accountId}`,
         },
         () => {
           refreshPro(currentUser.id);
@@ -183,7 +185,7 @@ export default function SolarGridApp() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [currentUser?.id, refreshPro]);
+  }, [currentUser, refreshPro]);
 
   // 5. Dastlabki yuklanish (URL Hash yoki LocalStorage)
   useEffect(() => {

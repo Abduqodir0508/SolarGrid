@@ -298,8 +298,61 @@ export const BOT_TEXTS = {
   },
 };
 
+function toNullableBigInt(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(String(value).trim());
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+}
+
+async function upsertPublicUserRow(payload: {
+  account_id: string;
+  user_id?: string | null;
+  email?: string | null;
+  full_name?: string | null;
+  plan?: string;
+  telegram_id?: unknown;
+  is_pro?: boolean;
+  pro_until?: string | null;
+  pro_months_count?: number;
+  pro_tokens?: number;
+}) {
+  const safeTelegramId = toNullableBigInt(payload.telegram_id);
+  const safePlan = payload.plan || (payload.is_pro ? 'PRO' : 'Standart');
+
+  const fullRow: Record<string, any> = {
+    account_id: payload.account_id,
+    telegram_id: safeTelegramId,
+    plan: safePlan,
+  };
+  if (payload.user_id !== undefined) fullRow.user_id = payload.user_id;
+  if (payload.email !== undefined) fullRow.email = payload.email || null;
+  if (payload.full_name !== undefined) fullRow.full_name = payload.full_name || null;
+  if (payload.is_pro !== undefined) fullRow.is_pro = payload.is_pro;
+  if (payload.pro_until !== undefined) fullRow.pro_until = payload.pro_until;
+  if (payload.pro_months_count !== undefined) fullRow.pro_months_count = payload.pro_months_count;
+  if (payload.pro_tokens !== undefined) fullRow.pro_tokens = payload.pro_tokens;
+  fullRow.updated_at = new Date().toISOString();
+
+  const { error } = await supabaseAdmin.from('users').upsert(fullRow, { onConflict: 'account_id' });
+  if (error && (error.code === 'PGRST204' || String(error.message || '').includes('schema cache'))) {
+    const { error: minErr } = await supabaseAdmin.from('users').upsert(
+      {
+        account_id: payload.account_id,
+        telegram_id: safeTelegramId,
+        plan: safePlan,
+      },
+      { onConflict: 'account_id' }
+    );
+    if (minErr) {
+      console.error('[Bot] public.users minimal upsert error:', minErr);
+    }
+  } else if (error) {
+    console.error('[Bot] public.users upsert error:', error);
+  }
+}
+
 /**
- * Supabase `profiles` va `auth.users` dan Account ID (SG-XXXXXX yoki UUID) bo'yicha foydalanuvchini topish
+ * Supabase `users` va `auth.users` dan Account ID (SG-XXXXXX yoki UUID) bo'yicha foydalanuvchini topish
  * Service Role Key bilan ishlaydi (RLS cheklovlarisiz)
  */
 export async function findUserInSupabase(term: string): Promise<UserAccountInfo | null> {
@@ -315,70 +368,110 @@ export async function findUserInSupabase(term: string): Promise<UserAccountInfo 
     const sgId = normalizedId.startsWith('SG-') ? normalizedId : `SG-${normalizedId}`;
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawTerm);
 
-    // 1. `public.profiles` jadvalidan `account_id` (yoki `id`) bo'yicha qidirish
-    const { data: profile, error: profileError } = isUuid
-      ? await supabaseAdmin.from('profiles').select('*').eq('id', rawTerm.toLowerCase()).maybeSingle()
-      : await supabaseAdmin.from('profiles').select('*').ilike('account_id', sgId).maybeSingle();
+    // 1. `public.users` jadvalidan `account_id` (yoki `user_id`) bo'yicha qidirish
+    let userRow: any = null;
+    let userQueryError: any = null;
 
-    if (profileError) {
-      console.error('[Bot] Supabase query error on table "public.profiles" (column "account_id"):', {
-        table: 'public.profiles',
-        column: isUuid ? 'id' : 'account_id',
+    if (isUuid) {
+      const res = await supabaseAdmin
+        .from('users')
+        .select('*')
+        .eq('user_id', rawTerm.toLowerCase())
+        .maybeSingle();
+      userRow = res.data;
+      userQueryError = res.error;
+    } else {
+      const res = await supabaseAdmin
+        .from('users')
+        .select('*')
+        .ilike('account_id', sgId)
+        .maybeSingle();
+      userRow = res.data;
+      userQueryError = res.error;
+    }
+
+    if (userQueryError) {
+      console.error('[Bot] Supabase query error on table "public.users" (column "account_id"):', {
+        table: 'public.users',
+        column: isUuid ? 'user_id' : 'account_id',
         queriedValue: isUuid ? rawTerm.toLowerCase() : sgId,
-        code: profileError.code,
-        message: profileError.message,
-        details: profileError.details,
-        hint: profileError.hint,
+        code: userQueryError.code,
+        message: userQueryError.message,
+        details: userQueryError.details,
+        hint: userQueryError.hint,
       });
     }
 
-    if (profile && profile.id) {
-      return {
-        id: profile.id,
-        accountId: profile.account_id || deriveAccountId(profile.id),
-        email: profile.email || '',
-        fullName: profile.full_name || 'Foydalanuvchi',
-        isPro: !!profile.is_pro,
-        proUntil: profile.pro_until || null,
-      };
-    }
-
-    // 2. Fallback: `supabaseAdmin.auth.admin.listUsers()` orqali Account ID / UUID tekshirish
+    // 2. Auth foydalanuvchilarini tekshirish (UUID/email/full_name boyitish va fallback uchun)
     const { data, error: listUsersError } = await supabaseAdmin.auth.admin.listUsers({
       page: 1,
       perPage: 1000,
     });
 
-    if (listUsersError || !data?.users) {
+    if (listUsersError) {
       console.error('[Bot] Supabase auth.admin.listUsers error:', listUsersError);
-      return null;
     }
 
-    const matched = data.users.find((u) => {
+    const authUsers = data?.users || [];
+    const matchedAuth = authUsers.find((u) => {
       const derived = deriveAccountId(u.id);
       const metaId = String(u.user_metadata?.account_id || '').trim().toUpperCase();
       return (
         u.id.toLowerCase() === rawTerm.toLowerCase() ||
         derived === normalizedId ||
         derived === sgId ||
-        (metaId && (metaId === normalizedId || metaId === sgId))
+        (metaId && (metaId === normalizedId || metaId === sgId)) ||
+        (userRow?.user_id && u.id === userRow.user_id)
       );
     });
 
-    if (!matched) {
+    if (userRow && userRow.account_id) {
+      const resolvedId = userRow.user_id || matchedAuth?.id || userRow.account_id;
+      const meta = matchedAuth?.user_metadata || {};
+      const isPro =
+        String(userRow.plan || '').toUpperCase() === 'PRO' ||
+        !!userRow.is_pro ||
+        !!meta.is_pro;
+
+      return {
+        id: resolvedId,
+        accountId: userRow.account_id,
+        email: userRow.email || matchedAuth?.email || '',
+        fullName: userRow.full_name || meta.full_name || 'Foydalanuvchi',
+        isPro,
+        proUntil: userRow.pro_until || meta.pro_expires_at || null,
+      };
+    }
+
+    if (!matchedAuth) {
       console.warn(
-        `[Bot] User not found in public.profiles (account_id="${sgId}") or auth.users for input "${rawTerm}"`
+        `[Bot] User not found in public.users (account_id="${sgId}") or auth.users for input "${rawTerm}"`
       );
       return null;
     }
 
-    const metadata = matched.user_metadata || {};
+    const metadata = matchedAuth.user_metadata || {};
+    const resolvedAccountId = metadata.account_id || deriveAccountId(matchedAuth.id);
+    const isPro = !!metadata.is_pro;
+
+    // `auth.users` dan topilgan foydalanuvchini `public.users` jadvaliga ham saqlab qo'yamiz
+    await upsertPublicUserRow({
+      account_id: resolvedAccountId,
+      user_id: matchedAuth.id,
+      email: matchedAuth.email || null,
+      full_name: metadata.full_name || 'Foydalanuvchi',
+      plan: isPro ? 'PRO' : 'Standart',
+      telegram_id: toNullableBigInt(metadata.telegram_id),
+      is_pro: isPro,
+      pro_until: metadata.pro_expires_at || null,
+    });
+
     return {
-      id: matched.id,
-      accountId: metadata.account_id || deriveAccountId(matched.id),
-      email: matched.email || '',
+      id: matchedAuth.id,
+      accountId: resolvedAccountId,
+      email: matchedAuth.email || '',
       fullName: metadata.full_name || 'Foydalanuvchi',
-      isPro: !!metadata.is_pro,
+      isPro,
       proUntil: metadata.pro_expires_at || null,
     };
   } catch (err) {
@@ -392,38 +485,47 @@ export async function findUserInSupabase(term: string): Promise<UserAccountInfo 
  */
 export async function linkTelegramIdToUser(userId: string, telegramChatId: number | string) {
   try {
-    const tgIdStr = String(telegramChatId);
-    const { data: userData } = await supabaseAdmin.auth.admin.getUserById(userId);
-    const existingMeta = userData?.user?.user_metadata || {};
-    const accountId = existingMeta.account_id || deriveAccountId(userId);
+    const safeTgId = toNullableBigInt(telegramChatId);
+    const tgIdStr = safeTgId !== null ? String(safeTgId) : null;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId);
 
-    const { error: profileErr } = await supabaseAdmin.from('profiles').upsert({
-      id: userId,
-      email: userData?.user?.email || '',
-      full_name: existingMeta.full_name || 'Foydalanuvchi',
-      account_id: accountId,
-      telegram_id: tgIdStr,
-      updated_at: new Date().toISOString(),
-    });
+    let existingMeta: Record<string, any> = {};
+    let email: string | null = null;
+    let accountId = isUuid ? deriveAccountId(userId) : userId.toUpperCase();
 
-    if (profileErr) {
-      console.error('[Bot] linkTelegramIdToUser profiles error:', profileErr);
+    if (isUuid) {
+      const { data: userData } = await supabaseAdmin.auth.admin.getUserById(userId);
+      existingMeta = userData?.user?.user_metadata || {};
+      email = userData?.user?.email || null;
+      accountId = existingMeta.account_id || deriveAccountId(userId);
     }
 
-    await supabaseAdmin.auth.admin.updateUserById(userId, {
-      user_metadata: {
-        ...existingMeta,
-        account_id: accountId,
-        telegram_id: tgIdStr,
-      },
+    await upsertPublicUserRow({
+      account_id: accountId,
+      user_id: isUuid ? userId : null,
+      email,
+      full_name: existingMeta.full_name || 'Foydalanuvchi',
+      plan: existingMeta.is_pro ? 'PRO' : 'Standart',
+      telegram_id: safeTgId,
+      is_pro: !!existingMeta.is_pro,
     });
+
+    if (isUuid) {
+      await supabaseAdmin.auth.admin.updateUserById(userId, {
+        user_metadata: {
+          ...existingMeta,
+          account_id: accountId,
+          telegram_id: tgIdStr,
+        },
+      });
+    }
   } catch (err) {
     console.error('[Bot] linkTelegramIdToUser error:', err);
   }
 }
 
 /**
- * Supabase `profiles` va `auth.users` da foydalanuvchiga PRO status berish
+ * Supabase `users` va `auth.users` da foydalanuvchiga PRO status berish
  */
 export async function setProStatusInSupabase(
   userId: string,
@@ -434,20 +536,42 @@ export async function setProStatusInSupabase(
   try {
     const now = new Date();
     const nowIso = now.toISOString();
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId);
+
+    let existingMeta: Record<string, any> = {};
+    let userEmail: string | null = null;
+    let accountId = isUuid ? deriveAccountId(userId) : userId.toUpperCase();
+
+    if (isUuid) {
+      const { data: userData } = await supabaseAdmin.auth.admin.getUserById(userId);
+      existingMeta = userData?.user?.user_metadata || {};
+      userEmail = userData?.user?.email || existingMeta.email || null;
+      accountId = existingMeta.account_id || deriveAccountId(userId);
+    }
+
+    const safeTgId = toNullableBigInt(telegramId ?? existingMeta.telegram_id);
 
     if (!isPro) {
-      await supabaseAdmin.from('profiles').update({ is_pro: false, updated_at: nowIso }).eq('id', userId);
-      await supabaseAdmin.auth.admin.updateUserById(userId, {
-        user_metadata: { is_pro: false },
+      await upsertPublicUserRow({
+        account_id: accountId,
+        user_id: isUuid ? userId : null,
+        email: userEmail,
+        full_name: existingMeta.full_name || null,
+        plan: 'Standart',
+        telegram_id: safeTgId,
+        is_pro: false,
       });
+
+      if (isUuid) {
+        await supabaseAdmin.auth.admin.updateUserById(userId, {
+          user_metadata: { ...existingMeta, is_pro: false },
+        });
+      }
       return { success: true, expiresAt: null };
     }
 
-    const { data: userData } = await supabaseAdmin.auth.admin.getUserById(userId);
-    const existingMeta = userData?.user?.user_metadata || {};
     const currentMonths = Number(existingMeta.pro_months_count || 0);
     const currentExpiry = existingMeta.pro_expires_at ? new Date(existingMeta.pro_expires_at) : null;
-    const accountId = existingMeta.account_id || deriveAccountId(userId);
 
     let newExpiryDate = new Date();
     if (currentExpiry && currentExpiry > now) {
@@ -456,43 +580,40 @@ export async function setProStatusInSupabase(
     newExpiryDate.setDate(newExpiryDate.getDate() + 30);
     const newExpiryIso = newExpiryDate.toISOString();
 
-    const { error: profileError } = await supabaseAdmin.from('profiles').upsert({
-      id: userId,
-      email: userData?.user?.email || existingMeta.email || '',
-      full_name: existingMeta.full_name || 'Foydalanuvchi',
+    await upsertPublicUserRow({
       account_id: accountId,
-      telegram_id: telegramId || existingMeta.telegram_id || null,
+      user_id: isUuid ? userId : null,
+      email: userEmail,
+      full_name: existingMeta.full_name || 'Foydalanuvchi',
+      plan: 'PRO',
+      telegram_id: safeTgId,
       is_pro: true,
-      pro_activated_at: nowIso,
       pro_until: newExpiryIso,
       pro_months_count: currentMonths + 1,
       pro_tokens: 1000,
-      updated_at: nowIso,
     });
 
-    if (profileError) {
-      console.error('[Bot] Profiles PRO update error:', profileError);
-    }
+    if (isUuid) {
+      const { error: authError } = await supabaseAdmin.auth.admin.updateUserById(userId, {
+        user_metadata: {
+          ...existingMeta,
+          account_id: accountId,
+          telegram_id: safeTgId !== null ? String(safeTgId) : null,
+          is_pro: true,
+          pro_activated_at: nowIso,
+          pro_expires_at: newExpiryIso,
+          pro_months_count: currentMonths + 1,
+          pro_tokens: 1000,
+          last_payment_amount: amountPaid || PRO_PRICE_UZS,
+          payment_verified_via: 'telegram_bot',
+          payment_verified_at: nowIso,
+        },
+      });
 
-    const { error: authError } = await supabaseAdmin.auth.admin.updateUserById(userId, {
-      user_metadata: {
-        ...existingMeta,
-        account_id: accountId,
-        telegram_id: telegramId || existingMeta.telegram_id || null,
-        is_pro: true,
-        pro_activated_at: nowIso,
-        pro_expires_at: newExpiryIso,
-        pro_months_count: currentMonths + 1,
-        pro_tokens: 1000,
-        last_payment_amount: amountPaid || PRO_PRICE_UZS,
-        payment_verified_via: 'telegram_bot',
-        payment_verified_at: nowIso,
-      },
-    });
-
-    if (authError) {
-      console.error('[Bot] Supabase auth update PRO error:', authError);
-      return { success: false, expiresAt: null };
+      if (authError) {
+        console.error('[Bot] Supabase auth update PRO error:', authError);
+        return { success: false, expiresAt: null };
+      }
     }
 
     return { success: true, expiresAt: newExpiryIso };

@@ -101,6 +101,65 @@ export function clearStoredUserSession(): void {
 }
 
 /**
+ * Numeric/bigint ustunlar uchun xavfsiz konverter (bo'sh satr "" hech qachon yuborilmaydi)
+ */
+export function toNullableBigInt(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(String(value).trim());
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+}
+
+/**
+ * `public.users` jadvaliga xavfsiz upsert (qo'shimcha ustunlar hali qo'shilmagan bo'lsa minimal sxemaga tushadi)
+ */
+async function upsertPublicUserRow(payload: {
+  account_id: string;
+  user_id?: string | null;
+  email?: string | null;
+  full_name?: string | null;
+  plan?: string;
+  telegram_id?: unknown;
+  is_pro?: boolean;
+  pro_until?: string | null;
+  pro_months_count?: number;
+  pro_tokens?: number;
+}) {
+  const safeTelegramId = toNullableBigInt(payload.telegram_id);
+  const safePlan = payload.plan || (payload.is_pro ? 'PRO' : 'Standart');
+
+  const fullRow: Record<string, any> = {
+    account_id: payload.account_id,
+    telegram_id: safeTelegramId,
+    plan: safePlan,
+  };
+  if (payload.user_id !== undefined) fullRow.user_id = payload.user_id;
+  if (payload.email !== undefined) fullRow.email = payload.email || null;
+  if (payload.full_name !== undefined) fullRow.full_name = payload.full_name || null;
+  if (payload.is_pro !== undefined) fullRow.is_pro = payload.is_pro;
+  if (payload.pro_until !== undefined) fullRow.pro_until = payload.pro_until;
+  if (payload.pro_months_count !== undefined) fullRow.pro_months_count = payload.pro_months_count;
+  if (payload.pro_tokens !== undefined) fullRow.pro_tokens = payload.pro_tokens;
+  fullRow.updated_at = new Date().toISOString();
+
+  const { error } = await supabase.from('users').upsert(fullRow, { onConflict: 'account_id' });
+  if (error && (error.code === 'PGRST204' || String(error.message || '').includes('schema cache'))) {
+    const { error: minErr } = await supabase.from('users').upsert(
+      {
+        account_id: payload.account_id,
+        telegram_id: safeTelegramId,
+        plan: safePlan,
+      },
+      { onConflict: 'account_id' }
+    );
+    if (minErr) {
+      console.warn('public.users minimal upsert xatosi:', minErr);
+    }
+  } else if (error) {
+    console.warn('public.users upsert xatosi:', error);
+  }
+}
+
+/**
  * Foydalanuvchi uchun unikal va oson nusxalanadigan Account ID (SG-XXXXXX) olish
  */
 export function getUserAccountId(user: any): string {
@@ -112,7 +171,7 @@ export function getUserAccountId(user: any): string {
 }
 
 /**
- * Supabase `profiles` jadvalida foydalanuvchi qatori va Account ID mavjudligini kafolatlash
+ * Supabase `users` jadvalida foydalanuvchi qatori va Account ID mavjudligini kafolatlash
  */
 export async function ensureUserProfile(user: any): Promise<string | null> {
   if (!user?.id) return null;
@@ -120,24 +179,28 @@ export async function ensureUserProfile(user: any): Promise<string | null> {
 
   try {
     const { data: existing } = await supabase
-      .from('profiles')
-      .select('id, account_id')
-      .eq('id', user.id)
+      .from('users')
+      .select('account_id, telegram_id, plan')
+      .eq('account_id', accountId)
       .maybeSingle();
 
     const finalAccountId = existing?.account_id || accountId;
-
-    await supabase.from('profiles').upsert(
-      {
-        id: user.id,
-        email: user.email || '',
-        full_name: user.user_metadata?.full_name || 'Foydalanuvchi',
-        avatar_url: user.user_metadata?.avatar_url || null,
-        account_id: finalAccountId,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'id' }
+    const isProMeta = !!user.user_metadata?.is_pro;
+    const finalPlan = existing?.plan || (isProMeta ? 'PRO' : 'Standart');
+    const finalTelegramId = toNullableBigInt(
+      existing?.telegram_id ?? user.user_metadata?.telegram_id
     );
+
+    await upsertPublicUserRow({
+      account_id: finalAccountId,
+      user_id: user.id,
+      email: user.email || null,
+      full_name: user.user_metadata?.full_name || 'Foydalanuvchi',
+      plan: finalPlan,
+      telegram_id: finalTelegramId,
+      is_pro: finalPlan.toUpperCase() === 'PRO' || isProMeta,
+      pro_until: user.user_metadata?.pro_expires_at || null,
+    });
 
     if (!user.user_metadata?.account_id || user.user_metadata.account_id !== finalAccountId) {
       await supabase.auth.updateUser({
@@ -152,7 +215,7 @@ export async function ensureUserProfile(user: any): Promise<string | null> {
 }
 
 /**
- * Foydalanuvchi profilini tahrirlash (Ism, Avatar rasmi va profiles jadvalini yangilash)
+ * Foydalanuvchi profilini tahrirlash (Ism, Avatar rasmi va `users` jadvalini yangilash)
  */
 export async function updateUserProfile(data: {
   fullName?: string;
@@ -179,25 +242,20 @@ export async function updateUserProfile(data: {
     const updatedUser = result.user || currentUser;
     if (updatedUser?.id) {
       try {
-        await supabase.from('profiles').upsert(
-          {
-            id: updatedUser.id,
-            email: updatedUser.email || '',
-            full_name:
-              data.fullName !== undefined
-                ? data.fullName.trim()
-                : updatedUser.user_metadata?.full_name || 'Foydalanuvchi',
-            avatar_url:
-              data.avatarUrl !== undefined
-                ? data.avatarUrl.trim()
-                : updatedUser.user_metadata?.avatar_url || null,
-            account_id: getUserAccountId(updatedUser),
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'id' }
-        );
+        await upsertPublicUserRow({
+          account_id: getUserAccountId(updatedUser),
+          user_id: updatedUser.id,
+          email: updatedUser.email || null,
+          full_name:
+            data.fullName !== undefined
+              ? data.fullName.trim()
+              : updatedUser.user_metadata?.full_name || 'Foydalanuvchi',
+          plan: updatedUser.user_metadata?.is_pro ? 'PRO' : 'Standart',
+          telegram_id: toNullableBigInt(updatedUser.user_metadata?.telegram_id),
+          is_pro: !!updatedUser.user_metadata?.is_pro,
+        });
       } catch (dbErr) {
-        console.warn('Profiles jadvalini yangilashda ogohlantirish:', dbErr);
+        console.warn('Users jadvalini yangilashda ogohlantirish:', dbErr);
       }
 
       saveStoredUserSession(updatedUser);
@@ -248,22 +306,27 @@ export async function getUserProDetails(userId?: string): Promise<ProDetails> {
     let monthsCount = Number(metadata.pro_months_count || 0);
     let tokens = Number(metadata.pro_tokens || (rawIsPro ? 1000 : 0));
 
-    // Supabase profiles jadvali mavjud bo'lsa tekshirish
+    // Supabase `users` jadvali mavjud bo'lsa tekshirish
+    const accountId = getUserAccountId(user);
     try {
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('is_pro, pro_until, pro_months_count, pro_tokens')
-        .eq('id', userId)
+      const { data: userRow } = await supabase
+        .from('users')
+        .select('*')
+        .eq('account_id', accountId)
         .maybeSingle();
 
-      if (profile) {
-        if (profile.is_pro !== undefined) rawIsPro = !!profile.is_pro;
-        if (profile.pro_until) expiresAtStr = profile.pro_until;
-        if (profile.pro_months_count) monthsCount = Number(profile.pro_months_count);
-        if (profile.pro_tokens) tokens = Number(profile.pro_tokens);
+      if (userRow) {
+        if (String(userRow.plan || '').toUpperCase() === 'PRO') {
+          rawIsPro = true;
+        } else if (userRow.is_pro !== undefined) {
+          rawIsPro = !!userRow.is_pro;
+        }
+        if (userRow.pro_until) expiresAtStr = userRow.pro_until;
+        if (userRow.pro_months_count) monthsCount = Number(userRow.pro_months_count);
+        if (userRow.pro_tokens) tokens = Number(userRow.pro_tokens);
       }
     } catch (e) {
-      // profiles jadvali bo'lmasa metadata asos bo'ladi
+      // users jadvali o'qilmasa metadata asos bo'ladi
     }
 
     if (!rawIsPro) {
@@ -284,7 +347,11 @@ export async function getUserProDetails(userId?: string): Promise<ProDetails> {
         }).catch(() => {});
 
         try {
-          supabase.from('profiles').update({ is_pro: false }).eq('id', userId).then(() => {});
+          supabase
+            .from('users')
+            .update({ plan: 'Standart' })
+            .eq('account_id', accountId)
+            .then(() => {});
         } catch (e) {}
 
         return {
@@ -384,19 +451,23 @@ export async function activateProStatus(
       }
     }
 
-    // Supabase profiles jadvaliga ham sinxron saqlash
+    // Supabase `users` jadvaliga ham sinxron saqlash
     try {
-      await supabase.from('profiles').upsert({
-        id: userId,
+      const accountId = user ? getUserAccountId(user) : `SG-${String(userId).replace(/-/g, '').slice(0, 6).toUpperCase()}`;
+      await upsertPublicUserRow({
+        account_id: accountId,
+        user_id: userId,
+        email: user?.email || null,
+        full_name: user?.user_metadata?.full_name || null,
+        plan: 'PRO',
+        telegram_id: toNullableBigInt(user?.user_metadata?.telegram_id),
         is_pro: true,
-        pro_activated_at: new Date().toISOString(),
         pro_until: expiresAtStr,
         pro_months_count: currentMonths,
         pro_tokens: 1000,
-        updated_at: new Date().toISOString(),
       });
     } catch (dbErr) {
-      console.warn('Profiles jadvaliga yozishda eslatma:', dbErr);
+      console.warn('Users jadvaliga yozishda eslatma:', dbErr);
     }
 
     return true;
