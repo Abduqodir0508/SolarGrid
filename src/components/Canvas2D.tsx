@@ -59,19 +59,19 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
     // Pastki panel katalogi (Bottom Sheet) balandligini hisobga olish
     // Desktopda ~116px, mobilda ~96px pastki qism katalog bilan band
-    const isMobile = typeof window !== 'undefined' && window.innerWidth < 640;
-    const bottomSheetH = isMobile ? 96 : 116;
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    const bottomSheetH = isMobile ? 88 : 116;
     const availableHeight = Math.max(200, clientHeight - bottomSheetH);
 
-    const marginX = isMobile ? 40 : 80;
-    const marginY = isMobile ? 40 : 60;
+    // Chap tarafdagi tom o'lchami (12.00 m) ekrandan kesilmasligi uchun yetarli gorizontal joy qoldirish
+    const marginX = isMobile ? 84 : 96;
+    const marginY = isMobile ? 56 : 64;
     const scaleX = (clientWidth - marginX) / roof.width;
     const scaleY = (availableHeight - marginY) / roof.height;
     const newScale = Math.min(scaleX, scaleY, 1.3);
 
-    const newOffsetX = (clientWidth - roof.width * newScale) / 2;
-    // Tomni aynan ko'rinadigan bo'sh ish maydonida markazlashtirish (pastki drawer ustida)
-    const newOffsetY = Math.max(16, (availableHeight - roof.height * newScale) / 2 + 12);
+    const newOffsetX = Math.max(36, (clientWidth - roof.width * newScale) / 2);
+    const newOffsetY = Math.max(20, (availableHeight - roof.height * newScale) / 2 + 12);
 
     setScale(Math.max(0.08, newScale));
     setOffset({ x: newOffsetX, y: newOffsetY });

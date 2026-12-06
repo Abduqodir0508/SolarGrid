@@ -149,7 +149,7 @@ export const PanelCatalogSheet: React.FC<PanelCatalogSheetProps> = ({
   return (
     <>
       <div
-        className={`fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-xl border-t border-cream-300 shadow-[0_-8px_30px_rgba(0,0,0,0.12)] transition-all duration-300 ease-in-out ${
+        className={`hidden md:block fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-xl border-t border-cream-300 shadow-[0_-8px_30px_rgba(0,0,0,0.12)] transition-all duration-300 ease-in-out ${
           isExpanded ? 'h-80' : 'h-24 sm:h-28'
         }`}
       >

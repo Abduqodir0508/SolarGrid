@@ -1,23 +1,25 @@
 /**
- * XSS va xavfli belgilarni tozalash (Sanitization)
+ * Saqlangan HTML entity (&amp;, &#39;, &quot;) larni oddiy matnga aylantirish
+ */
+export function decodeHtmlEntities(input: string): string {
+  if (typeof input !== 'string') return '';
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+}
+
+/**
+ * XSS va xavfli belgilarni tozalash (Sanitization) — React JSX uchun oddiy matn qaytaradi
  */
 export function sanitizeText(input: string, maxLength: number = 100): string {
   if (typeof input !== 'string') return '';
-  // HTML teglarni va skript belgilarni tozalash
-  const cleaned = input
-    .replace(/[<>'"&;`\\]/g, (char) => {
-      switch (char) {
-        case '<': return '&lt;';
-        case '>': return '&gt;';
-        case "'": return '&#39;';
-        case '"': return '&quot;';
-        case '&': return '&amp;';
-        case ';': return '';
-        case '`': return '';
-        case '\\': return '';
-        default: return '';
-      }
-    })
+  const decoded = decodeHtmlEntities(input);
+  const cleaned = decoded
+    .replace(/<[^>]*>/g, '')
+    .replace(/[`\\]/g, '')
     .trim();
 
   return cleaned.slice(0, maxLength);

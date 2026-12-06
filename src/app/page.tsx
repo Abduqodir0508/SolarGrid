@@ -56,6 +56,9 @@ import { ProjectsManagerModal } from '@/components/ProjectsManagerModal';
 import { PricingModal } from '@/components/PricingModal';
 import { AuthModal } from '@/components/AuthModal';
 import { ProfileSettingsModal } from '@/components/ProfileSettingsModal';
+import { MobileHeader } from '@/components/mobile/MobileHeader';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { MobileControlsDrawer } from '@/components/mobile/MobileControlsDrawer';
 
 export default function SolarGridApp() {
   // 1. Supabase Auth va PRO holatlari (SSR va Client hydration mosligi uchun null dan boshlanadi)
@@ -129,6 +132,7 @@ export default function SolarGridApp() {
   const [isRoofConfigOpen, setIsRoofConfigOpen] = useState<boolean>(false);
   const [isSmartLayoutOpen, setIsSmartLayoutOpen] = useState<boolean>(false);
   const [isEstimateOpen, setIsEstimateOpen] = useState<boolean>(false);
+  const [isMobileControlsOpen, setIsMobileControlsOpen] = useState<boolean>(false);
   const [isCopied, setIsCopied] = useState<boolean>(false);
   const [editingRoofId, setEditingRoofId] = useState<string | null>(null);
   const [editingRoofName, setEditingRoofName] = useState<string>('');
@@ -733,6 +737,35 @@ export default function SolarGridApp() {
         currentUser={currentUser}
       />
 
+      {/* 1b. Mobil Header (< 768px) */}
+      <MobileHeader
+        projectName={currentProject.projectName}
+        panelsCount={currentProject.panels.length}
+        totalCapacityKw={metrics.totalCapacityKw}
+        isPro={isPro}
+        currentUser={currentUser}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+        roofs={roofsList}
+        activeRoofId={activeRoof.id}
+        onSelectRoof={handleSelectRoof}
+        onAddRoof={handleAddRoof}
+        onOpenPricing={handleOpenPricing}
+        onOpenEstimate={() => setIsEstimateOpen(true)}
+        onOpenAuthOrProfile={() =>
+          currentUser ? setIsProfileModalOpen(true) : setIsAuthModalOpen(true)
+        }
+        onOpenSmartLayout={() => {
+          if (!isPro) {
+            setIsPricingModalOpen(true);
+          } else {
+            setIsSmartLayoutOpen(true);
+          }
+        }}
+        onOpenMobileControls={() => setIsMobileControlsOpen(true)}
+        systemType={activeSystemType}
+      />
+
       {/* PRO Muddat Tugashi Bildirishnomasi */}
       {proAlertBanner && (
         <div className="bg-amber-500/15 dark:bg-amber-950/60 border-b border-amber-300 dark:border-amber-700/60 px-4 py-2 flex items-center justify-between text-xs text-amber-900 dark:text-amber-200 z-30">
@@ -750,8 +783,8 @@ export default function SolarGridApp() {
         </div>
       )}
 
-      {/* YAGONA BIRLASHTIRILGAN TOMLAR PANELI (Unified Multi-Roof Workspace Bar) */}
-      <div className="bg-white/95 dark:bg-navy-900/95 border-b border-cream-200 dark:border-navy-800 px-3 sm:px-6 py-1.5 flex items-center justify-between gap-2 overflow-x-auto z-30 transition-colors">
+      {/* YAGONA BIRLASHTIRILGAN TOMLAR PANELI (Desktop SubHeader) */}
+      <div className="hidden md:flex bg-white/95 dark:bg-navy-900/95 border-b border-cream-200 dark:border-navy-800 px-3 sm:px-6 py-1.5 items-center justify-between gap-2 overflow-x-auto z-30 transition-colors">
         <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
           {roofsList.map((r, idx) => {
             const isActive = r.id === activeRoof.id;
@@ -991,6 +1024,25 @@ export default function SolarGridApp() {
         onAddCustomSpec={handleAddCustomSpec}
         essConfig={currentProject.essConfig}
         onEssConfigChange={handleEssConfigChange}
+      />
+
+      {/* 3b. Mobil Katalog Bottom Sheet & Mobil Sozlamalar Drawer (< 768px) */}
+      <MobileBottomSheet
+        onAddPanel={handleAddPanel}
+        customPanels={customPanels}
+        essConfig={currentProject.essConfig}
+        onEssConfigChange={handleEssConfigChange}
+      />
+
+      <MobileControlsDrawer
+        isOpen={isMobileControlsOpen}
+        onClose={() => setIsMobileControlsOpen(false)}
+        simulation={simulation}
+        onSimulationChange={setSimulation}
+        systemType={activeSystemType}
+        onSystemTypeChange={handleSystemTypeChange}
+        activeRoof={activeRoof}
+        onOpenRoofConfig={() => setIsRoofConfigOpen(true)}
       />
 
       {/* 4. Loyihalar Papkasi Modali */}

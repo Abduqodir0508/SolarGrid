@@ -95,7 +95,7 @@ export const SunShadowControls: React.FC<SunShadowControlsProps> = ({
   const isOptimalHour = simulation.time >= 12.0 && simulation.time <= 13.5;
 
   return (
-    <div className="absolute top-4 right-4 z-20 w-80 bg-white/95 backdrop-blur-md p-3.5 rounded-2xl shadow-xl border border-cream-300 text-xs text-navy-900 transition-all">
+    <div className="hidden md:block absolute top-4 right-4 z-20 w-80 bg-white/95 backdrop-blur-md p-3.5 rounded-2xl shadow-xl border border-cream-300 text-xs text-navy-900 transition-all">
       <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-cream-200">
         <div className="flex items-center gap-1.5 font-bold text-navy-900">
           <Sun className="w-4 h-4 text-amber-500 animate-spin-slow" />

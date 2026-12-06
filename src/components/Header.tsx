@@ -17,7 +17,7 @@ import {
   User,
   Sparkles,
 } from 'lucide-react';
-import { sanitizeText } from '@/utils/sanitize';
+import { sanitizeText, decodeHtmlEntities } from '@/utils/sanitize';
 import { useTheme } from '@/context/ThemeContext';
 
 interface HeaderProps {
@@ -75,8 +75,8 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="bg-white/95 dark:bg-navy-950/95 backdrop-blur-md border-b border-cream-200 dark:border-navy-800 sticky top-0 z-40 px-2.5 sm:px-4 py-2 shadow-sm transition-colors overflow-x-auto">
-      <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 whitespace-nowrap min-w-max lg:min-w-0">
+    <header className="hidden md:block bg-white/95 dark:bg-navy-950/95 backdrop-blur-md border-b border-cream-200 dark:border-navy-800 sticky top-0 z-40 px-3 lg:px-5 shadow-sm transition-colors">
+      <div className="max-w-7xl mx-auto h-14 flex flex-nowrap items-center justify-between gap-2 whitespace-nowrap">
 
         {/* Chap tomon: Logo, PRO nishoni va Loyiha nomi */}
         <div className="flex items-center gap-2 min-w-0">
@@ -139,13 +139,13 @@ export const Header: React.FC<HeaderProps> = ({
               ) : (
                 <button
                   onClick={() => {
-                    setTempName(projectName);
+                    setTempName(decodeHtmlEntities(projectName));
                     setIsEditingName(true);
                   }}
                   className="hover:underline flex items-center gap-1 font-bold text-navy-900 dark:text-white truncate max-w-[110px] xl:max-w-[160px]"
                   title="Nomini o'zgartirish uchun bosing"
                 >
-                  <span className="truncate">{projectName}</span>
+                  <span className="truncate">{decodeHtmlEntities(projectName)}</span>
                   <span className="text-gray-400 text-[10px]">✎</span>
                 </button>
               )}
