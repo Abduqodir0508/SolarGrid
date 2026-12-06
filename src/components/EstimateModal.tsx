@@ -4,7 +4,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import confetti from 'canvas-confetti';
 import { ProjectData, WeatherData, SolarSystemType } from '@/types/solar';
 import { calculateMultiRoofMetrics } from '@/utils/solarCalc';
-import { DEFAULT_ESS_EQUIPMENT } from '@/constants/solarPanels';
+import { DEFAULT_ESS_EQUIPMENT, DEFAULT_SOLAR_PANELS } from '@/constants/solarPanels';
 import {
   Printer,
   X,
@@ -129,6 +129,29 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
     [roofsList, project.panels, effectiveFinancial, weather]
   );
   const metrics = multiSummary.combined;
+
+  // Tomga tushadigan umumiy yuklama (og'irlik) hisob-kitobi
+  const roofLoadInfo = useMemo(() => {
+    const panelsWeightKg = project.panels.reduce((sum, p) => {
+      const spec = DEFAULT_SOLAR_PANELS.find((s) => s.id === p.specId);
+      return sum + (spec?.weightKg ?? 27.5);
+    }, 0);
+    const mountingWeightKg = project.panels.reduce((sum, p) => {
+      const spec = DEFAULT_SOLAR_PANELS.find((s) => s.id === p.specId);
+      const isTileOrFlex = spec?.category === 'solar_tile' || spec?.category === 'flexible';
+      return sum + (isTileOrFlex ? 0.5 : 2.5);
+    }, 0);
+    const totalLoadKg = Math.round((panelsWeightKg + mountingWeightKg) * 10) / 10;
+    const kgPerSqM =
+      metrics.roofAreaSqM > 0 ? Math.round((totalLoadKg / metrics.roofAreaSqM) * 10) / 10 : 0;
+
+    return {
+      panelsWeightKg: Math.round(panelsWeightKg * 10) / 10,
+      mountingWeightKg: Math.round(mountingWeightKg * 10) / 10,
+      totalLoadKg,
+      kgPerSqM,
+    };
+  }, [project.panels, metrics.roofAreaSqM]);
 
   // BOM (Materiallar va Xarajatlar Smetasi) hisob-kitobi
   const bomData = useMemo(() => {
@@ -617,6 +640,19 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
                   </tbody>
                 </table>
               </div>
+
+              {/* Tomga tushadigan umumiy yuklama (Og'irlik) */}
+              {metrics.totalPanels > 0 && (
+                <div className="bg-cream-50 border border-cream-200 rounded-xl px-3.5 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-navy-800 font-semibold">
+                    ⚖️ <strong>Tomga tushadigan umumiy yuklama:</strong>{' '}
+                    {metrics.totalPanels} ta panel ({roofLoadInfo.panelsWeightKg} kg) + kronshteyn ({roofLoadInfo.mountingWeightKg} kg)
+                  </span>
+                  <strong className="font-mono text-navy-950">
+                    {roofLoadInfo.totalLoadKg} kg ({roofLoadInfo.kgPerSqM} kg/m²)
+                  </strong>
+                </div>
+              )}
             </div>
           )}
 

@@ -25,7 +25,12 @@ export interface SolarPanelSpec {
   efficiency: number;  // Foiz (masalan 22.8%)
   priceEstimated: number; // Taxminiy narxi so'mda
   color: string;
-  category?: 'monocrystalline' | 'bifacial';
+  category?: 'monocrystalline' | 'bifacial' | 'polycrystalline' | 'solar_tile' | 'flexible';
+  crystalType?: 'Monokristal' | 'Polikristal' | 'Yupqa qatlamli (CIGS)';
+  mechanicalDesign?: 'An’anaviy' | 'Ikkifazali (Bifacial)' | 'Quyosh kafeli' | 'Moslashuvchan';
+  cellTech?: string;
+  weightKg?: number;
+  recommendedFor?: string;
   isCustom?: boolean;
 }
 

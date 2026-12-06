@@ -12,9 +12,20 @@ import {
   Search,
   BatteryCharging,
   Cpu,
+  Info,
+  Award,
 } from 'lucide-react';
+import { PanelGuideModal } from './PanelGuideModal';
 
-type CatalogCategory = 'all' | 'monocrystalline' | 'bifacial' | 'inverter' | 'battery';
+type CatalogCategory =
+  | 'all'
+  | 'monocrystalline'
+  | 'bifacial'
+  | 'polycrystalline'
+  | 'solar_tile'
+  | 'flexible'
+  | 'inverter'
+  | 'battery';
 
 interface PanelCatalogSheetProps {
   roof: Roof;
@@ -38,6 +49,7 @@ export const PanelCatalogSheet: React.FC<PanelCatalogSheetProps> = ({
 }) => {
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [showCustomModal, setShowCustomModal] = useState<boolean>(false);
+  const [showGuideModal, setShowGuideModal] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeCategory, setActiveCategory] = useState<CatalogCategory>('all');
 
@@ -68,7 +80,15 @@ export const PanelCatalogSheet: React.FC<PanelCatalogSheetProps> = ({
   }, [allSpecs, activeCategory, q]);
 
   const filteredEss = useMemo(() => {
-    if (activeCategory === 'monocrystalline' || activeCategory === 'bifacial') return [];
+    if (
+      activeCategory === 'monocrystalline' ||
+      activeCategory === 'bifacial' ||
+      activeCategory === 'polycrystalline' ||
+      activeCategory === 'solar_tile' ||
+      activeCategory === 'flexible'
+    ) {
+      return [];
+    }
     return DEFAULT_ESS_EQUIPMENT.filter((e) => {
       const matchesCat =
         activeCategory === 'all' ||
@@ -172,10 +192,13 @@ export const PanelCatalogSheet: React.FC<PanelCatalogSheetProps> = ({
               <div className="flex items-center gap-1 overflow-x-auto">
                 {[
                   { id: 'all', label: 'Barchasi' },
-                  { id: 'monocrystalline', label: 'Monokristall' },
-                  { id: 'bifacial', label: 'Bifacial' },
+                  { id: 'monocrystalline', label: 'Monokristal' },
+                  { id: 'bifacial', label: 'Ikkifazali' },
+                  { id: 'polycrystalline', label: 'Polikristal' },
+                  { id: 'solar_tile', label: 'Quyosh kafeli' },
+                  { id: 'flexible', label: 'Moslashuvchan' },
                   { id: 'inverter', label: 'Invertorlar' },
-                  { id: 'battery', label: 'Batareyalar (ESS)' },
+                  { id: 'battery', label: 'Batareyalar' },
                 ].map((cat) => (
                   <button
                     key={cat.id}
@@ -196,7 +219,17 @@ export const PanelCatalogSheet: React.FC<PanelCatalogSheetProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowGuideModal(true)}
+                className="flex items-center gap-1 px-2.5 py-1 bg-sky-50 text-sky-800 hover:bg-sky-100 border border-sky-200 rounded-xl text-xs font-bold transition-all"
+                title="Panel turlari bo'yicha qo'llanma va taqqoslash"
+              >
+                <Info className="w-3.5 h-3.5 text-sky-600" />
+                <span className="hidden md:inline">Qo&apos;llanma</span>
+              </button>
+
               <button
                 onClick={onOpenSmartLayout}
                 className="flex items-center gap-1.5 px-3 py-1 bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 rounded-xl text-xs font-bold transition-all shadow-sm"
@@ -279,8 +312,11 @@ export const PanelCatalogSheet: React.FC<PanelCatalogSheetProps> = ({
               >
                 <div>
                   <div className="flex items-center justify-between gap-1 mb-1">
-                    <span className="text-[10px] uppercase font-bold tracking-wider text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] uppercase font-bold tracking-wider text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded flex items-center gap-1">
                       {spec.brand}
+                      {(spec.category === 'monocrystalline' || spec.category === 'bifacial') && (
+                        <Award className="w-2.5 h-2.5 text-emerald-600" />
+                      )}
                     </span>
                     <span className="text-xs font-black text-navy-900">
                       {spec.power}W
@@ -291,12 +327,12 @@ export const PanelCatalogSheet: React.FC<PanelCatalogSheetProps> = ({
                     {spec.model}
                   </h3>
 
-                  <div className="text-[11px] text-gray-500 mt-1 flex flex-col gap-0.5">
+                  <div className="text-[10px] text-gray-500 mt-1 flex flex-col gap-0.5">
                     <span>
-                      O'lcham: <strong>{spec.width} × {spec.height} sm</strong>
+                      {spec.crystalType || 'Monokristal'} · <strong>{spec.weightKg || 27.5} kg</strong>
                     </span>
                     <span>
-                      Unumdorlik: <strong>{spec.efficiency}%</strong>
+                      O&apos;lcham: <strong>{spec.width} × {spec.height} sm</strong> · <strong>{spec.efficiency}%</strong>
                     </span>
                   </div>
                 </div>
@@ -369,6 +405,11 @@ export const PanelCatalogSheet: React.FC<PanelCatalogSheetProps> = ({
           </div>
         </div>
       </div>
+
+      <PanelGuideModal
+        isOpen={showGuideModal}
+        onClose={() => setShowGuideModal(false)}
+      />
 
       {/* Maxsus panel qo'shish modali */}
       {showCustomModal && (

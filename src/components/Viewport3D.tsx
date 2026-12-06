@@ -4,6 +4,7 @@ import React, { useRef, useEffect } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Roof, PlacedPanel, SimulationState, SelectedEssConfig, SolarSystemType } from '@/types/solar';
+import { DEFAULT_SOLAR_PANELS } from '@/constants/solarPanels';
 import { calculateSunPosition } from '@/utils/solarCalc';
 import { calculateEffectiveLightIntensity } from '@/utils/weatherService';
 import { SunShadowControls } from './SunShadowControls';
@@ -310,7 +311,7 @@ function buildRoofAndBrackets3D(
   const borderEdgeMat = new THREE.LineBasicMaterial({ color: '#cbd5e1', linewidth: 2 });
   roofMesh.add(new THREE.LineSegments(borderEdgeGeom, borderEdgeMat));
 
-  // Materiallar (Panellar)
+  // Materiallar (Panellar: Monokristal, Polikristal, Ikkifazali, Quyosh kafeli)
   const panelSurfaceMat = new THREE.MeshPhysicalMaterial({
     map: texture || undefined,
     color: 0xffffff,
@@ -319,6 +320,36 @@ function buildRoofAndBrackets3D(
     clearcoat: 0.95,
     clearcoatRoughness: 0.06,
     reflectivity: 0.88,
+  });
+
+  const polySurfaceMat = new THREE.MeshPhysicalMaterial({
+    map: texture || undefined,
+    color: new THREE.Color('#2563eb'),
+    roughness: 0.22,
+    metalness: 0.55,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.08,
+    reflectivity: 0.82,
+  });
+
+  const bifacialSurfaceMat = new THREE.MeshPhysicalMaterial({
+    map: texture || undefined,
+    color: new THREE.Color('#e0f2fe'),
+    roughness: 0.1,
+    metalness: 0.72,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    reflectivity: 0.95,
+    transparent: true,
+    opacity: 0.88,
+  });
+
+  const tileSurfaceMat = new THREE.MeshPhysicalMaterial({
+    map: texture || undefined,
+    color: new THREE.Color('#334155'),
+    roughness: 0.35,
+    metalness: 0.45,
+    clearcoat: 0.6,
   });
 
   const frameMat = new THREE.MeshStandardMaterial({
@@ -348,23 +379,31 @@ function buildRoofAndBrackets3D(
   panels.forEach((p) => {
     if (p.width > targetRoof.width || p.height > targetRoof.height) return;
 
+    const spec = DEFAULT_SOLAR_PANELS.find((s) => s.id === p.specId);
+    const cat = spec?.category || 'monocrystalline';
+    const isTileOrFlexible = cat === 'solar_tile' || cat === 'flexible';
+
     const clampedX = Math.max(0, Math.min(p.x, targetRoof.width - p.width));
     const clampedY = Math.max(0, Math.min(p.y, targetRoof.height - p.height));
 
     const pWM = p.width / 100;
     const pHM = p.height / 100;
-    const pThickM = 0.035;
+    const pThickM = isTileOrFlexible ? 0.018 : 0.035;
 
     const posX = clampedX / 100 + pWM / 2 - W / 2;
     const posZ = clampedY / 100 + pHM / 2 - D / 2;
-    const baseElevation = roofThicknessM / 2 + 0.02;
+    const baseElevation = roofThicknessM / 2 + (isTileOrFlexible ? 0.005 : 0.02);
 
     const mountAssembly = new THREE.Group();
     mountAssembly.position.set(posX, baseElevation, posZ);
 
     const panelTiltedGroup = new THREE.Group();
 
-    if (isFlatRoof) {
+    if (isTileOrFlexible) {
+      // QUYOSH KAFELI / MOSLASHUVCHAN: Tom yuzasiga tekis yotqizilgan (kronshteynsiz)
+      panelTiltedGroup.position.set(0, pThickM / 2 + 0.005, 0);
+      panelTiltedGroup.rotation.x = 0;
+    } else if (isFlatRoof) {
       // TEKIS TOM: Uchburchak kronshteyn tirgaklar (15°-35°, +Z tomonga qiya)
       const frontLegH = 0.06;
       const rearLegH = frontLegH + pHM * Math.sin(bracketTiltRad);
@@ -442,9 +481,18 @@ function buildRoofAndBrackets3D(
     const coreMesh = new THREE.Mesh(coreGeom, backsheetMat);
     panelTiltedGroup.add(coreMesh);
 
-    // Fotovoltaik shisha yuzasi
+    // Fotovoltaik shisha yuzasi (panel turiga qarab material)
+    const activeSurfaceMat =
+      cat === 'polycrystalline'
+        ? polySurfaceMat
+        : cat === 'bifacial'
+          ? bifacialSurfaceMat
+          : cat === 'solar_tile'
+            ? tileSurfaceMat
+            : panelSurfaceMat;
+
     const surfaceGeom = new THREE.PlaneGeometry(pWM * 0.965, pHM * 0.965);
-    const surfaceMesh = new THREE.Mesh(surfaceGeom, panelSurfaceMat);
+    const surfaceMesh = new THREE.Mesh(surfaceGeom, activeSurfaceMat);
     surfaceMesh.rotation.x = -Math.PI / 2;
     surfaceMesh.position.y = pThickM / 2 + 0.002;
     surfaceMesh.castShadow = true;

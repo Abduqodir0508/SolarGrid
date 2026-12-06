@@ -1,4 +1,5 @@
 import { Roof, PlacedPanel, FinancialSettings, CalculationResult, WeatherData } from '@/types/solar';
+import { DEFAULT_SOLAR_PANELS } from '@/constants/solarPanels';
 import { calculateTemperatureFactor } from './weatherService';
 
 /**
@@ -105,9 +106,22 @@ export function calculateProjectMetrics(
   // Tizim samaradorligi (inverter va simlardagi yo'qotishlar ~15%)
   const systemPerformanceRatio = 0.85 * tempFactor * cloudModFactor * airflowFactor;
 
+  // Ikkifazali (Bifacial) panellar uchun oq tom albedo bonusi (+15% qo'shimcha quvvat)
+  const bifacialCount = panels.filter((p) => {
+    const spec = DEFAULT_SOLAR_PANELS.find((s) => s.id === p.specId);
+    return spec?.category === 'bifacial';
+  }).length;
+  const bifacialBonus =
+    totalPanels > 0 ? 1 + (bifacialCount / totalPanels) * 0.15 : 1.0;
+
   // Kunlik ishlab chiqarish (kVt·soat)
   const dailyProductionKwh = Math.round(
-    totalCapacityKw * financial.solarHoursDaily * efficiencyRatio * systemPerformanceRatio * 10
+    totalCapacityKw *
+      financial.solarHoursDaily *
+      efficiencyRatio *
+      systemPerformanceRatio *
+      bifacialBonus *
+      10
   ) / 10;
 
   // Oylik va yillik ishlab chiqarish
