@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import confetti from 'canvas-confetti';
 import { ProjectData } from '@/types/solar';
 import { calculateMultiRoofMetrics } from '@/utils/solarCalc';
@@ -11,13 +11,13 @@ import {
   Sun,
   ShieldCheck,
   TrendingUp,
-  Zap,
-  Calendar,
-  DollarSign,
   Ruler,
-  Leaf,
   Layers,
   Sliders,
+  Package,
+  Wrench,
+  CheckCircle2,
+  Coins,
 } from 'lucide-react';
 
 interface EstimateModalProps {
@@ -27,19 +27,43 @@ interface EstimateModalProps {
   onUpdateClientInfo: (name: string, phone: string) => void;
 }
 
+function formatUzs(amount: number): string {
+  const rounded = Math.round(amount);
+  const sign = rounded < 0 ? '-' : '';
+  const absStr = Math.abs(rounded)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  return `${sign}${absStr} so'm`;
+}
+
+function selectInverterKw(totalKw: number): number {
+  if (totalKw <= 0) return 0;
+  const standardRatings = [3, 5, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100, 125, 150];
+  const match = standardRatings.find((r) => r >= totalKw * 0.92);
+  return match || Math.ceil(totalKw / 10) * 10;
+}
+
 export const EstimateModal: React.FC<EstimateModalProps> = ({
   isOpen,
   onClose,
   project,
-  onUpdateClientInfo,
 }) => {
-  const roofsList = project.roofs && project.roofs.length > 0 ? project.roofs : [project.roof];
-  const multiSummary = calculateMultiRoofMetrics(
-    roofsList,
-    project.panels,
-    project.financialSettings
+  const [electricityPrice, setElectricityPrice] = useState<number>(
+    project.financialSettings?.electricityPricePerKwh || 900
   );
-  const metrics = multiSummary.combined;
+  const [systemCostPerKw, setSystemCostPerKw] = useState<number>(
+    (project.financialSettings?.systemCostPerWatt || 7200) * 1000
+  );
+
+  // Loyiha o'zgarganda boshlang'ich tariflarni sinxronlash
+  useEffect(() => {
+    setElectricityPrice(project.financialSettings?.electricityPricePerKwh || 900);
+    setSystemCostPerKw((project.financialSettings?.systemCostPerWatt || 7200) * 1000);
+  }, [
+    project.id,
+    project.financialSettings?.electricityPricePerKwh,
+    project.financialSettings?.systemCostPerWatt,
+  ]);
 
   // Confetti animatsiyasi ochilganda
   useEffect(() => {
@@ -54,6 +78,160 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
       } catch (e) {}
     }
   }, [isOpen, project.panels.length]);
+
+  const roofsList = project.roofs && project.roofs.length > 0 ? project.roofs : [project.roof];
+
+  const effectiveFinancial = useMemo(
+    () => ({
+      ...project.financialSettings,
+      electricityPricePerKwh: Math.max(100, electricityPrice || 900),
+      systemCostPerWatt: Math.max(500, (systemCostPerKw || 7200000) / 1000),
+    }),
+    [project.financialSettings, electricityPrice, systemCostPerKw]
+  );
+
+  const multiSummary = useMemo(
+    () => calculateMultiRoofMetrics(roofsList, project.panels, effectiveFinancial),
+    [roofsList, project.panels, effectiveFinancial]
+  );
+  const metrics = multiSummary.combined;
+
+  // BOM (Materiallar va Xarajatlar Smetasi) hisob-kitobi
+  const bomData = useMemo(() => {
+    const totalPanels = metrics.totalPanels;
+    const totalKw = metrics.totalCapacityKw;
+    const capex = metrics.totalEstimatedCostUzs;
+
+    if (totalPanels === 0 || capex === 0) {
+      return {
+        avgPanelWatt: 550,
+        inverterKw: 0,
+        railMeters: 0,
+        cableMeters: 0,
+        items: [] as Array<{
+          name: string;
+          spec: string;
+          qty: string;
+          unitPrice: number;
+          totalPrice: number;
+        }>,
+        capex: 0,
+      };
+    }
+
+    const totalWatt = project.panels.reduce((s, p) => s + (p.power || 550), 0);
+    const avgPanelWatt = Math.round(totalWatt / totalPanels);
+    const inverterKw = selectInverterKw(totalKw);
+    const railMeters = Math.round(totalPanels * 2.4);
+    const cableMeters = Math.max(20, Math.round(totalPanels * 3.5));
+
+    // Proporsional xarajatlar taqsimoti (jami = capex)
+    const unitPanelPrice = Math.round((capex * 0.44) / totalPanels / 10000) * 10000;
+    const panelsTotal = unitPanelPrice * totalPanels;
+    const inverterTotal = Math.round((capex * 0.21) / 10000) * 10000;
+    const mountingTotal = Math.round((capex * 0.13) / 10000) * 10000;
+    const electricalTotal = Math.round((capex * 0.10) / 10000) * 10000;
+    const installationTotal = Math.max(
+      0,
+      capex - (panelsTotal + inverterTotal + mountingTotal + electricalTotal)
+    );
+
+    const items = [
+      {
+        name: `Quyosh panellari (${avgPanelWatt}W Monocrystalline Tier-1)`,
+        spec: 'Yuqori samaradorlikdagi Half-Cell N-type / PERC modul',
+        qty: `${totalPanels} ta`,
+        unitPrice: unitPanelPrice,
+        totalPrice: panelsTotal,
+      },
+      {
+        name: `Tarmoq / Gibrid Invertor (${inverterKw} kVt)`,
+        spec: '3-fazali MPPT nazoratchi, Wi-Fi monitoring bilan',
+        qty: '1 dona',
+        unitPrice: inverterTotal,
+        totalPrice: inverterTotal,
+      },
+      {
+        name: 'Alyuminiy kronshteyn va profillar komplekti',
+        spec: "Anodlangan reyka, o'rta va chekka qisqichlar, zanglamas boltlar",
+        qty: `${railMeters} m (${totalPanels} komp.)`,
+        unitPrice: Math.round(mountingTotal / totalPanels),
+        totalPrice: mountingTotal,
+      },
+      {
+        name: 'DC/AC quyosh kabellari, himoya qutisi va zazemleniye',
+        spec: `4mm²/6mm² kabel (~${cableMeters} m), MC4, DC/AC SPD, avtomatlar, yerga ulash`,
+        qty: '1 komplekt',
+        unitPrice: electricalTotal,
+        totalPrice: electricalTotal,
+      },
+      {
+        name: "Montaj, o'rnatish va ishga tushirish xizmati",
+        spec: 'Karkas yig‘ish, elektr ulash, tizimni sinovdan o‘tkazish',
+        qty: `${totalKw} kVt tizim`,
+        unitPrice: totalKw > 0 ? Math.round(installationTotal / totalKw) : installationTotal,
+        totalPrice: installationTotal,
+      },
+    ];
+
+    return {
+      avgPanelWatt,
+      inverterKw,
+      railMeters,
+      cableMeters,
+      items,
+      capex,
+    };
+  }, [metrics.totalPanels, metrics.totalCapacityKw, metrics.totalEstimatedCostUzs, project.panels]);
+
+  // ROI, Payback va 25 yillik Sof Foyda (0.5%/yil degradatsiya bilan)
+  const financialForecast = useMemo(() => {
+    const capex = metrics.totalEstimatedCostUzs;
+    const annualSavings = metrics.annualSavingsUzs;
+    const totalMonths = metrics.roiMonths;
+    const paybackYears = Math.floor(totalMonths / 12);
+    const paybackRemMonths = totalMonths % 12;
+
+    const calcCumulativeRevenue = (years: number): number => {
+      let sum = 0;
+      for (let y = 1; y <= years; y++) {
+        // Har yili 0.5% panel degradatsiyasi
+        sum += annualSavings * Math.pow(0.995, y - 1);
+      }
+      return Math.round(sum);
+    };
+
+    const rev5 = calcCumulativeRevenue(5);
+    const rev10 = calcCumulativeRevenue(10);
+    const rev25 = calcCumulativeRevenue(25);
+
+    const milestones = [1, 3, 5, 10, 25].map((yr) => {
+      const cumRev = calcCumulativeRevenue(yr);
+      const netProfit = cumRev - capex;
+      const recoveryPct = capex > 0 ? Math.min(100, Math.round((cumRev / capex) * 100)) : 0;
+      return {
+        year: yr,
+        cumRev,
+        netProfit,
+        recoveryPct,
+        isPaidBack: cumRev >= capex && capex > 0,
+      };
+    });
+
+    // "Quyoshli xonadon" 1000 so'm/kVt·s benchmark
+    const quyoshliXonadonAnnual = Math.round(metrics.annualProductionKwh * 1000);
+
+    return {
+      paybackYears,
+      paybackRemMonths,
+      totalMonths,
+      netProfit5: rev5 - capex,
+      netProfit10: rev10 - capex,
+      netProfit25: rev25 - capex,
+      milestones,
+      quyoshliXonadonAnnual,
+    };
+  }, [metrics.totalEstimatedCostUzs, metrics.annualSavingsUzs, metrics.roiMonths, metrics.annualProductionKwh]);
 
   if (!isOpen) return null;
 
@@ -99,13 +277,15 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
     };
   });
 
+  const todayStr = new Date().toLocaleDateString('uz-UZ');
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-navy-950/70 backdrop-blur-sm overflow-y-auto animate-in fade-in">
-      <div className="bg-white rounded-3xl max-w-4xl w-full p-6 sm:p-8 shadow-2xl border border-cream-200 relative my-auto max-h-[95vh] overflow-y-auto print:max-h-none print:shadow-none print:border-none print:p-0 print:m-0 print:w-full print:max-w-none">
+      <div className="bg-white rounded-3xl max-w-4xl w-full p-6 sm:p-8 shadow-2xl border border-cream-200 relative my-auto max-h-[95vh] overflow-y-auto print:max-h-none print:shadow-none print:border-none print:p-0 print:m-0 print:w-full print:max-w-none print:overflow-visible">
         
         {/* Yuqori boshqaruv paneli (Chop etilganda yashirin) */}
-        <div className="flex items-center justify-between pb-4 mb-6 border-b border-cream-200 print:hidden">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-5 border-b border-cream-200 print:hidden">
+          <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-xl bg-amber-50 text-amber-600 border border-amber-200">
               <FileText className="w-5 h-5" />
             </div>
@@ -114,7 +294,7 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
                 Loyiha Smetasi va Montaj Sxemasi (Multi-Roof)
               </h2>
               <p className="text-xs text-navy-600">
-                Chop etish (Print / PDF) uchun to'liq tayyorlangan rasmiy muhandislik hujjati
+                Chop etish (Print / PDF) uchun tayyorlangan rasmiy muhandislik va moliyaviy hujjat
               </p>
             </div>
           </div>
@@ -136,11 +316,85 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
           </div>
         </div>
 
+        {/* TARIF VA NARXLARNI SOZLASH PANELI (Print paytida yashirin) */}
+        <div className="mb-6 bg-amber-50/70 border border-amber-200 rounded-2xl p-4 print:hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
+              <Coins className="w-4 h-4 text-amber-600" />
+              <span>Tarif va narxlarni sozlash (Smeta va ROI real vaqtda yangilanadi)</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setElectricityPrice(900)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                  electricityPrice === 900
+                    ? 'bg-navy-900 text-white border-navy-900'
+                    : 'bg-white text-navy-700 border-amber-200 hover:bg-amber-100'
+                }`}
+              >
+                Aholi (900 so&apos;m)
+              </button>
+              <button
+                type="button"
+                onClick={() => setElectricityPrice(1000)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                  electricityPrice === 1000
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-white text-navy-700 border-amber-200 hover:bg-amber-100'
+                }`}
+              >
+                Quyoshli xonadon (1 000 so&apos;m)
+              </button>
+              <button
+                type="button"
+                onClick={() => setElectricityPrice(1500)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                  electricityPrice === 1500
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : 'bg-white text-navy-700 border-amber-200 hover:bg-amber-100'
+                }`}
+              >
+                Tijorat (1 500 so&apos;m)
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-bold text-navy-800 mb-1">
+                Elektr energiya tarifi (so&apos;m / kVt·s)
+              </label>
+              <input
+                type="number"
+                min={100}
+                step={50}
+                value={electricityPrice}
+                onChange={(e) => setElectricityPrice(Number(e.target.value) || 0)}
+                className="w-full px-3 py-2 bg-white border border-amber-200 rounded-xl text-xs font-bold text-navy-950 focus:outline-none focus:ring-2 focus:ring-amber-400"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-navy-800 mb-1">
+                1 kVt tizim narxi — to&apos;liq kalit topshirish (so&apos;m / kVt)
+              </label>
+              <input
+                type="number"
+                min={1000000}
+                step={100000}
+                value={systemCostPerKw}
+                onChange={(e) => setSystemCostPerKw(Number(e.target.value) || 0)}
+                className="w-full px-3 py-2 bg-white border border-amber-200 rounded-xl text-xs font-bold text-navy-950 focus:outline-none focus:ring-2 focus:ring-amber-400"
+              />
+            </div>
+          </div>
+        </div>
+
         {/* PRINT HUJJAT BOSHI */}
         <div className="space-y-6 text-navy-900">
           
           {/* Hujjat shapkasi */}
-          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2 border-navy-900">
+          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2 border-navy-900 break-inside-avoid">
             <div>
               <div className="flex items-center gap-2">
                 <Sun className="w-6 h-6 text-amber-500" />
@@ -152,24 +406,27 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-navy-600 mt-1">
-                Quyosh fotoelektr tizimlari konstruksiyasi va montaj loyihasi
+                Quyosh fotoelektr tizimlari konstruksiyasi, BOM smetasi va moliyaviy tahlil
               </p>
             </div>
 
             <div className="text-right text-xs">
-              <p className="font-bold text-navy-900">Hujjat sanasi: {new Date().toLocaleDateString('uz-UZ')}</p>
+              <p className="font-bold text-navy-900">Hujjat sanasi: {todayStr}</p>
               <p className="text-gray-500 font-mono">Loyiha ID: {project.id.slice(0, 14)}</p>
+              <p className="text-[11px] text-amber-700 font-semibold mt-0.5">
+                Tarif: {formatUzs(effectiveFinancial.electricityPricePerKwh)}/kVt·s
+              </p>
             </div>
           </div>
 
           {/* Obyekt va Mijoz ma'lumotlari */}
-          <div className="bg-cream-50 p-4 rounded-2xl border border-cream-200 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+          <div className="bg-cream-50 p-4 rounded-2xl border border-cream-200 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs break-inside-avoid">
             <div>
               <span className="text-gray-500 block uppercase font-bold text-[10px]">Obyekt / Loyiha:</span>
               <strong className="text-sm font-black text-navy-950 block">{project.projectName}</strong>
               <span className="text-navy-700 block mt-0.5">Manzil: {project.address || "Ko'rsatilmagan"}</span>
               <span className="text-navy-700 block mt-0.5 font-semibold text-amber-800">
-                Tomlar soni: {roofsList.length} ta seksiya
+                Tomlar soni: {roofsList.length} ta seksiya · Jami: {metrics.totalPanels} ta panel ({metrics.totalCapacityKw} kVt)
               </span>
             </div>
 
@@ -180,13 +437,13 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
             </div>
           </div>
 
-          {/* KO'P TOMLAR BO'YICHA TAFSILOTLAR (MULTI-ROOF JADVALI) */}
+          {/* 1. KO'P TOMLAR BO'YICHA TAFSILOTLAR (MULTI-ROOF JADVALI) */}
           {roofsList.length > 0 && (
-            <div className="space-y-2">
+            <div className="space-y-2 break-inside-avoid">
               <div className="flex items-center gap-2 text-navy-900">
                 <Layers className="w-5 h-5 text-amber-600" />
                 <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wide">
-                  1. Tomlar va seksiyalar bo'yicha hisob-kitob ({roofsList.length} ta tom)
+                  1. Tomlar va seksiyalar bo&apos;yicha hisob-kitob ({roofsList.length} ta tom)
                 </h3>
               </div>
 
@@ -195,8 +452,8 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
                   <thead className="bg-cream-100 text-navy-800 uppercase font-bold text-[10px] tracking-wider border-b border-cream-200">
                     <tr>
                       <th className="px-3 py-2.5">Tom / Seksiya</th>
-                      <th className="px-3 py-2.5">O'lchamlari</th>
-                      <th className="px-3 py-2.5">Qiyalik & Azimut</th>
+                      <th className="px-3 py-2.5">O&apos;lchamlari</th>
+                      <th className="px-3 py-2.5">Qiyalik &amp; Azimut</th>
                       <th className="px-3 py-2.5">Kronshteyn</th>
                       <th className="px-3 py-2.5">Panellar</th>
                       <th className="px-3 py-2.5">Quvvat</th>
@@ -222,7 +479,7 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
                       </tr>
                     ))}
                     <tr className="bg-cream-100 font-extrabold text-navy-950">
-                      <td colSpan={4} className="px-3 py-2 uppercase">JAMI BARCHA TOMLAR BO'YICHA:</td>
+                      <td colSpan={4} className="px-3 py-2 uppercase">JAMI BARCHA TOMLAR BO&apos;YICHA:</td>
                       <td className="px-3 py-2 text-amber-700">{metrics.totalPanels} ta</td>
                       <td className="px-3 py-2 text-emerald-700">{metrics.totalCapacityKw} kVt</td>
                       <td className="px-3 py-2">{metrics.monthlyProductionKwh} kVt·s</td>
@@ -234,10 +491,10 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
           )}
 
           {/* MONTAJ VA BO'SHLIQ STANDARTLARI */}
-          <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 space-y-2 text-xs">
+          <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 space-y-2 text-xs break-inside-avoid">
             <div className="flex items-center gap-2 text-amber-900 font-bold">
               <Sliders className="w-4 h-4 text-amber-600" />
-              <span>O'zbekiston montaj va soya tushmaslik standartlari:</span>
+              <span>O&apos;zbekiston montaj va soya tushmaslik standartlari:</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-navy-900">
               <div className="bg-white p-2 rounded-xl border border-amber-100">
@@ -245,7 +502,7 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
                 <strong className="text-navy-950">30° – 35° (Optimal)</strong>
               </div>
               <div className="bg-white p-2 rounded-xl border border-amber-100">
-                <span className="text-gray-500 block">Qatorlar oralig'i:</span>
+                <span className="text-gray-500 block">Qatorlar oralig&apos;i:</span>
                 <strong className="text-emerald-700">50–120 sm (soya tushmaslik)</strong>
               </div>
               <div className="bg-white p-2 rounded-xl border border-amber-100">
@@ -259,12 +516,12 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
             </div>
           </div>
 
-          {/* USTA UCHUN MONTAJ QATORLARI JADVALI */}
-          <div className="space-y-2">
+          {/* 2. USTA UCHUN MONTAJ QATORLARI JADVALI */}
+          <div className="space-y-2 break-inside-avoid">
             <div className="flex items-center gap-2 text-navy-900">
               <Ruler className="w-5 h-5 text-amber-600" />
               <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wide">
-                2. Usta uchun montaj o'lchamlari va oraliqlar
+                2. Usta uchun montaj o&apos;lchamlari va oraliqlar
               </h3>
             </div>
 
@@ -276,7 +533,7 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
                     <th className="px-3 py-2.5">Panellar soni</th>
                     <th className="px-3 py-2.5">Tom tepasidan (sm)</th>
                     <th className="px-3 py-2.5">Chap chetidan (sm)</th>
-                    <th className="px-3 py-2.5">O'ng chetidan (sm)</th>
+                    <th className="px-3 py-2.5">O&apos;ng chetidan (sm)</th>
                     <th className="px-3 py-2.5">Qator quvvati</th>
                   </tr>
                 </thead>
@@ -303,16 +560,75 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
             </div>
           </div>
 
-          {/* 3-QISM: MIJOZ UCHUN TIJORIY VA IQTISODIY TAKLIF */}
-          <div className="space-y-3 pt-2">
+          {/* 3. BATAFSIL MATERIALLAR VA XARAJATLAR SMETASI (BOM) */}
+          <div className="space-y-2 pt-2 break-inside-avoid">
             <div className="flex items-center gap-2 text-navy-900">
-              <TrendingUp className="w-5 h-5 text-emerald-600" />
+              <Package className="w-5 h-5 text-amber-600" />
               <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wide">
-                3. Mijoz uchun texnik va iqtisodiy ko'rsatkichlar
+                3. Batafsil materiallar va xarajatlar smetasi (BOM)
               </h3>
             </div>
 
-            {/* Asosiy raqamlar gridi */}
+            <div className="overflow-x-auto rounded-2xl border border-cream-200">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-cream-100 text-navy-800 uppercase font-bold text-[10px] tracking-wider border-b border-cream-200">
+                  <tr>
+                    <th className="px-3 py-2.5 w-8">#</th>
+                    <th className="px-3 py-2.5">Jihoz / Xizmat nomi</th>
+                    <th className="px-3 py-2.5">Miqdori</th>
+                    <th className="px-3 py-2.5 text-right">Birlik narxi</th>
+                    <th className="px-3 py-2.5 text-right">Jami summa</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-cream-200 bg-white">
+                  {bomData.items.map((item, idx) => (
+                    <tr key={idx} className="hover:bg-cream-50">
+                      <td className="px-3 py-2.5 font-bold text-gray-500">{idx + 1}</td>
+                      <td className="px-3 py-2.5">
+                        <span className="font-bold text-navy-950 block">{item.name}</span>
+                        <span className="text-[10px] text-gray-500">{item.spec}</span>
+                      </td>
+                      <td className="px-3 py-2.5 font-semibold text-navy-800 whitespace-nowrap">
+                        {item.qty}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono text-gray-700 whitespace-nowrap">
+                        {formatUzs(item.unitPrice)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono font-bold text-navy-950 whitespace-nowrap">
+                        {formatUzs(item.totalPrice)}
+                      </td>
+                    </tr>
+                  ))}
+                  {bomData.items.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="text-center py-4 text-gray-500">
+                        BOM smetasi hisoblanishi uchun tomlarga panellar qo&apos;shing.
+                      </td>
+                    </tr>
+                  )}
+                  <tr className="bg-navy-950 text-white font-extrabold">
+                    <td colSpan={4} className="px-3 py-3 uppercase tracking-wide text-xs">
+                      JAMI LOYIHA XARAJATI (CAPEX):
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-sm sm:text-base text-amber-400 whitespace-nowrap">
+                      {formatUzs(bomData.capex)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* 4. MOLIYAVIY TAHLIL, O'ZINI QOPLASH (ROI) VA SOF FOYDA */}
+          <div className="space-y-3 pt-2 break-inside-avoid">
+            <div className="flex items-center gap-2 text-navy-900">
+              <TrendingUp className="w-5 h-5 text-emerald-600" />
+              <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wide">
+                4. Moliyaviy tahlil, o&apos;zini qoplash (ROI) va sof foyda
+              </h3>
+            </div>
+
+            {/* Asosiy 4 ta ko'rsatkich kartochkalari */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="bg-cream-100/80 p-3 rounded-2xl border border-cream-200">
                 <span className="text-[10px] font-bold text-navy-700 uppercase block">
@@ -328,79 +644,229 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
 
               <div className="bg-cream-100/80 p-3 rounded-2xl border border-cream-200">
                 <span className="text-[10px] font-bold text-navy-700 uppercase block">
-                  Oylik Ishlab Chiqarish:
+                  Ishlab Chiqarish:
                 </span>
                 <span className="text-xl sm:text-2xl font-black text-amber-600">
-                  {metrics.monthlyProductionKwh} <span className="text-xs font-semibold">kVt·s</span>
+                  {metrics.monthlyProductionKwh} <span className="text-xs font-semibold">kVt·s/oy</span>
                 </span>
                 <span className="text-[10px] text-gray-500 block mt-0.5">
-                  Kuniga ~{metrics.dailyProductionKwh} kVt·s
+                  Yiliga ~{metrics.annualProductionKwh.toLocaleString('ru-RU')} kVt·s
                 </span>
               </div>
 
               <div className="bg-cream-100/80 p-3 rounded-2xl border border-cream-200">
                 <span className="text-[10px] font-bold text-navy-700 uppercase block">
-                  Oylik Tejamkorlik:
+                  Tejamkorlik ({effectiveFinancial.electricityPricePerKwh} so&apos;m):
                 </span>
-                <span className="text-xl sm:text-2xl font-black text-emerald-600">
-                  {(metrics.monthlySavingsUzs / 1000).toFixed(0)} <span className="text-xs font-semibold">ming so'm</span>
+                <span className="text-base sm:text-lg font-black text-emerald-700 block mt-0.5">
+                  {formatUzs(metrics.monthlySavingsUzs)}
+                  <span className="text-[10px] font-semibold"> /oy</span>
                 </span>
-                <span className="text-[10px] text-gray-500 block mt-0.5">
-                  Yiliga: {(metrics.annualSavingsUzs / 1000000).toFixed(1)} mln so'm
+                <span className="text-[10px] text-gray-600 block mt-0.5">
+                  Yillik: {formatUzs(metrics.annualSavingsUzs)}
                 </span>
               </div>
 
               <div className="bg-cream-100/80 p-3 rounded-2xl border border-cream-200">
                 <span className="text-[10px] font-bold text-navy-700 uppercase block">
-                  O'zini Qoplash (ROI):
+                  Xarajatni Qoplash (ROI):
                 </span>
-                <span className="text-xl sm:text-2xl font-black text-purple-700">
-                  {metrics.roiYears} <span className="text-xs font-semibold">Yil</span>
+                <span className="text-base sm:text-lg font-black text-purple-700 block mt-0.5">
+                  {financialForecast.totalMonths > 0
+                    ? `${financialForecast.paybackYears} yil ${financialForecast.paybackRemMonths} oy`
+                    : '—'}
                 </span>
                 <span className="text-[10px] text-purple-600 font-bold block mt-0.5">
-                  ({metrics.roiMonths} oyda xarajat 0 ga chiqadi)
+                  {financialForecast.totalMonths > 0
+                    ? `(jami ${financialForecast.totalMonths} oyda 0 ga chiqadi)`
+                    : "Panellar qo'shilmagan"}
                 </span>
               </div>
             </div>
 
-            {/* Narx va Xarajatlar tafsiloti */}
-            <div className="bg-white rounded-2xl border border-cream-300 p-4 space-y-2 text-xs">
-              <div className="flex justify-between items-center py-1 border-b border-cream-200">
-                <span className="text-navy-700">Panellar, invertor va alyuminiy kronshteyn karkas:</span>
-                <strong className="text-navy-900 font-mono">
-                  {metrics.totalEstimatedCostUzs.toLocaleString('uz-UZ')} so'm
+            {/* "Quyoshli xonadon" benchmark eslatmasi */}
+            {effectiveFinancial.electricityPricePerKwh !== 1000 && metrics.annualProductionKwh > 0 && (
+              <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl px-3.5 py-2 text-[11px] text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  ☀️ <strong>&ldquo;Quyoshli xonadon&rdquo; dasturi</strong> bo&apos;yicha davlatga sotish tarifi (1 000 so&apos;m/kVt·s):
+                </span>
+                <strong className="font-mono text-emerald-800">
+                  Yillik {formatUzs(financialForecast.quyoshliXonadonAnnual)}
                 </strong>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-cream-200">
-                <span className="text-navy-700">O'rnatish va montaj kafolati:</span>
-                <strong className="text-emerald-700 font-semibold">10 yil to'liq rasmiy kafolat</strong>
+            )}
+
+            {/* 5, 10, 25 yillik Sof Foyda kartochkalari */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="bg-white p-3.5 rounded-2xl border border-cream-300">
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">
+                  5 yillik sof foyda (CAPEX dan tashqari)
+                </span>
+                <span
+                  className={`text-base sm:text-lg font-black font-mono mt-1 block ${
+                    financialForecast.netProfit5 >= 0 ? 'text-emerald-700' : 'text-amber-700'
+                  }`}
+                >
+                  {formatUzs(financialForecast.netProfit5)}
+                </span>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-cream-200">
-                <span className="text-navy-700">Yillik ekologik tejamkorlik (CO2):</span>
-                <strong className="text-emerald-700 font-mono">{metrics.co2SavedAnnualTons} tonna/yil</strong>
+
+              <div className="bg-white p-3.5 rounded-2xl border border-cream-300">
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">
+                  10 yillik sof foyda (CAPEX dan tashqari)
+                </span>
+                <span className="text-base sm:text-lg font-black font-mono text-emerald-700 mt-1 block">
+                  {formatUzs(financialForecast.netProfit10)}
+                </span>
               </div>
-              <div className="flex justify-between items-center pt-2 text-sm font-extrabold text-navy-950">
-                <span>JAMI TAXMINIY LOYIHA QIYMATI:</span>
-                <span className="text-base text-amber-600 font-mono">
-                  {metrics.totalEstimatedCostUzs.toLocaleString('uz-UZ')} UZS
+
+              <div className="bg-emerald-50 p-3.5 rounded-2xl border border-emerald-300">
+                <span className="text-[10px] font-bold text-emerald-800 uppercase block">
+                  25 yillik sof foyda (0.5%/yil degradatsiya)
+                </span>
+                <span className="text-base sm:text-lg font-black font-mono text-emerald-800 mt-1 block">
+                  {formatUzs(financialForecast.netProfit25)}
+                </span>
+              </div>
+            </div>
+
+            {/* Yillar kesimidagi Qoplash va Sof Foyda jadvali */}
+            <div className="overflow-x-auto rounded-2xl border border-cream-200">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-cream-100 text-navy-800 uppercase font-bold text-[10px] tracking-wider border-b border-cream-200">
+                  <tr>
+                    <th className="px-3 py-2">Davr</th>
+                    <th className="px-3 py-2">Jami daromad / tejamkorlik</th>
+                    <th className="px-3 py-2 w-44">Qoplash jarayoni</th>
+                    <th className="px-3 py-2 text-right">Sof Foyda (Net Profit)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-cream-200 bg-white">
+                  {financialForecast.milestones.map((m) => (
+                    <tr key={m.year} className="hover:bg-cream-50">
+                      <td className="px-3 py-2 font-bold text-navy-950">{m.year}-yil</td>
+                      <td className="px-3 py-2 font-mono text-navy-800">{formatUzs(m.cumRev)}</td>
+                      <td className="px-3 py-2">
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 h-2 bg-cream-200 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                m.isPaidBack ? 'bg-emerald-500' : 'bg-amber-500'
+                              }`}
+                              style={{ width: `${m.recoveryPct}%` }}
+                            />
+                          </div>
+                          <span className="text-[10px] font-bold font-mono w-10 text-right">
+                            {m.recoveryPct}%
+                          </span>
+                        </div>
+                      </td>
+                      <td
+                        className={`px-3 py-2 text-right font-mono font-bold ${
+                          m.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                        }`}
+                      >
+                        {formatUzs(m.netProfit)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Ekologik ko'rsatkich */}
+            <div className="flex items-center justify-between text-xs bg-cream-50 px-4 py-2.5 rounded-xl border border-cream-200">
+              <span className="text-navy-700 font-medium">
+                Yillik ekologik tejamkorlik (CO₂ chiqindilarining kamayishi):
+              </span>
+              <strong className="text-emerald-700 font-mono">
+                {metrics.co2SavedAnnualTons} tonna/yil
+              </strong>
+            </div>
+          </div>
+
+          {/* 5. MUHANDISLIK, KAFOLAT VA TEXNIK XIZMAT MA'LUMOTLARI */}
+          <div className="space-y-3 pt-2 break-inside-avoid">
+            <div className="flex items-center gap-2 text-navy-900">
+              <ShieldCheck className="w-5 h-5 text-emerald-600" />
+              <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wide">
+                5. Kafolat shartlari va texnik xizmat ko&apos;rsatish
+              </h3>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="bg-cream-50 p-3.5 rounded-2xl border border-cream-200">
+                <div className="flex items-center gap-1.5 font-bold text-navy-950 mb-1">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  <span>Quyosh panellari</span>
+                </div>
+                <p className="text-emerald-700 font-extrabold text-sm">25 yil rasmiy kafolat</p>
+                <p className="text-[11px] text-gray-600 mt-0.5">
+                  Chiziqli quvvat samaradorligi (25-yilda kamida 84–87% quvvat)
+                </p>
+              </div>
+
+              <div className="bg-cream-50 p-3.5 rounded-2xl border border-cream-200">
+                <div className="flex items-center gap-1.5 font-bold text-navy-950 mb-1">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  <span>Invertor qurilmasi</span>
+                </div>
+                <p className="text-emerald-700 font-extrabold text-sm">5 – 10 yil zavod kafolati</p>
+                <p className="text-[11px] text-gray-600 mt-0.5">
+                  Kuchlanishdan himoya va rasmiy servis markazi kafolati
+                </p>
+              </div>
+
+              <div className="bg-cream-50 p-3.5 rounded-2xl border border-cream-200">
+                <div className="flex items-center gap-1.5 font-bold text-navy-950 mb-1">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  <span>Montaj va karkas ishlari</span>
+                </div>
+                <p className="text-emerald-700 font-extrabold text-sm">3 – 10 yil montaj kafolati</p>
+                <p className="text-[11px] text-gray-600 mt-0.5">
+                  Shamol yuklamasi, tom germetikligi va elektr ulanishlari
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-3.5 text-xs text-navy-800 flex items-start gap-2.5">
+              <Wrench className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <strong className="text-navy-950 block">Texnik xizmat ko&apos;rsatish eslatmasi:</strong>
+                <span>
+                  Maksimal generatsiyani saqlab qolish uchun yiliga kamida <strong>2 marta</strong> (bahor va kuz mavsumida) panellar yuzasini chang va qor/loydan yumshoq suv bilan tozalash hamda DC/AC kontaktlar va himoya avtomatlarini ko&apos;rikdan o&apos;tkazish tavsiya etiladi.
                 </span>
               </div>
             </div>
           </div>
 
           {/* Muhr va Imzo joyi */}
-          <div className="pt-8 border-t border-cream-300 grid grid-cols-2 gap-8 text-xs text-navy-800">
-            <div>
-              <p className="font-bold">O'rnatuvchi mutaxassis (Usta / Kompaniya):</p>
-              <div className="mt-8 pt-2 border-t border-gray-400 w-48 text-gray-500 text-[11px]">
-                (Imzo va F.I.Sh.)
+          <div className="pt-6 border-t-2 border-cream-300 grid grid-cols-1 sm:grid-cols-2 gap-8 text-xs text-navy-800 break-inside-avoid">
+            <div className="space-y-3">
+              <p className="font-bold text-navy-950 uppercase text-[11px]">
+                O&apos;rnatuvchi mutaxassis (Usta / Kompaniya):
+              </p>
+              <div className="flex items-end gap-4 pt-4">
+                <div className="flex-1 border-b border-gray-400 pb-1 text-[11px] text-gray-500">
+                  F.I.Sh. / Imzo
+                </div>
+                <div className="w-16 h-16 rounded-full border-2 border-dashed border-gray-400 flex items-center justify-center text-[10px] font-bold text-gray-400 shrink-0">
+                  M.O&apos;.
+                </div>
               </div>
+              <p className="text-[11px] text-gray-500">Sana: {todayStr}</p>
             </div>
-            <div className="text-right">
-              <p className="font-bold">Buyurtmachi (Mijoz tasdig'i):</p>
-              <div className="mt-8 pt-2 border-t border-gray-400 w-48 ml-auto text-gray-500 text-[11px]">
-                (Imzo va F.I.Sh.)
+
+            <div className="space-y-3 sm:text-right">
+              <p className="font-bold text-navy-950 uppercase text-[11px]">
+                Buyurtmachi (Mijoz tasdig&apos;i):
+              </p>
+              <div className="pt-8">
+                <div className="border-b border-gray-400 pb-1 w-full sm:w-56 sm:ml-auto text-[11px] text-gray-500">
+                  {project.clientName || 'F.I.Sh.'} / Imzo
+                </div>
               </div>
+              <p className="text-[11px] text-gray-500">Sana: {todayStr}</p>
             </div>
           </div>
 
