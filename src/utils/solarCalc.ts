@@ -97,8 +97,13 @@ export function calculateProjectMetrics(
     ? 1 - (Math.max(0, Math.min(100, weather.cloudCover)) / 100) * 0.18
     : 1.0;
 
+  // Montaj havo oralig'i koeffitsiyenti:
+  // - Standart (10 sm havo oralig'i): 1.0 (100% sovutish)
+  // - Yopishtirilgan (Flush / 2 sm): 0.90 (-10% qizish sababli yo'qotish)
+  const airflowFactor = roof.mountingGapMode === 'flush' ? 0.9 : 1.0;
+
   // Tizim samaradorligi (inverter va simlardagi yo'qotishlar ~15%)
-  const systemPerformanceRatio = 0.85 * tempFactor * cloudModFactor;
+  const systemPerformanceRatio = 0.85 * tempFactor * cloudModFactor * airflowFactor;
 
   // Kunlik ishlab chiqarish (kVt·soat)
   const dailyProductionKwh = Math.round(

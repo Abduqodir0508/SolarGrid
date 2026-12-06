@@ -41,6 +41,7 @@ export const SmartLayoutModal: React.FC<SmartLayoutModalProps> = ({
 
   const [selectedSpecId, setSelectedSpecId] = useState<string>(allSpecs[0]?.id || 'longi-himo6-550');
   const [mode, setMode] = useState<AutoLayoutConfig['mode']>('max_fit');
+  const [densityMode, setDensityMode] = useState<'max_capacity' | 'standard_engineering'>('max_capacity');
   const [rotation, setRotation] = useState<0 | 90>(0);
   const [useMaxCount, setUseMaxCount] = useState<boolean>(true);
   const [targetCount, setTargetCount] = useState<number>(8);
@@ -49,17 +50,22 @@ export const SmartLayoutModal: React.FC<SmartLayoutModalProps> = ({
 
   const currentSpec = allSpecs.find((s) => s.id === selectedSpecId) || allSpecs[0];
   const activePanelHeight = rotation === 0 ? currentSpec.height : currentSpec.width;
-  const optimalRowSpacing = calculateOptimalRowSpacing(roof.tiltAngle || 30, activePanelHeight);
+  const optimalRowSpacing = calculateOptimalRowSpacing(
+    roof.tiltAngle || 30,
+    activePanelHeight,
+    roof.pitch || 0
+  );
 
-  // Algoritmni sinab ko'rish va natijani hisoblash (Aniq oraliqlar bilan)
+  // Algoritmni sinab ko'rish va natijani hisoblash (Aniq rejim bilan)
   const previewPanels = generateSmartLayout(roof, currentSpec, {
     specId: currentSpec.id,
     mode,
+    densityMode,
     rotation,
     targetCount: useMaxCount ? undefined : targetCount,
-    spacingCm: optimalRowSpacing, // 50-120 sm qatorlar oralig'i
-    colSpacingCm: COLUMN_GAP_CM,  // 2.5 sm yonma-yon
-    marginCm: ROOF_SAFETY_MARGIN_CM, // 40 sm chetlar
+    spacingCm: densityMode === 'max_capacity' ? COLUMN_GAP_CM : optimalRowSpacing,
+    colSpacingCm: COLUMN_GAP_CM,
+    marginCm: densityMode === 'max_capacity' ? 20 : ROOF_SAFETY_MARGIN_CM,
     tiltAngle: roof.tiltAngle || 30,
   });
 
@@ -73,7 +79,7 @@ export const SmartLayoutModal: React.FC<SmartLayoutModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy-950/60 backdrop-blur-sm animate-in fade-in">
       <div className="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-cream-200 relative max-h-[90vh] overflow-y-auto">
-        
+
         {/* Sarlavha */}
         <div className="flex items-center justify-between pb-3 mb-4 border-b border-cream-200">
           <div className="flex items-center gap-2">
@@ -108,11 +114,10 @@ export const SmartLayoutModal: React.FC<SmartLayoutModalProps> = ({
                 key={spec.id}
                 type="button"
                 onClick={() => setSelectedSpecId(spec.id)}
-                className={`p-2.5 rounded-xl text-left border transition-all ${
-                  selectedSpecId === spec.id
-                    ? 'border-purple-500 bg-purple-50/70 ring-1 ring-purple-500'
-                    : 'border-cream-300 hover:border-cream-400 bg-cream-50'
-                }`}
+                className={`p-2.5 rounded-xl text-left border transition-all ${selectedSpecId === spec.id
+                  ? 'border-purple-500 bg-purple-50/70 ring-1 ring-purple-500'
+                  : 'border-cream-300 hover:border-cream-400 bg-cream-50'
+                  }`}
               >
                 <div className="flex items-center justify-between text-xs font-bold text-navy-900">
                   <span className="truncate">{spec.brand}</span>
@@ -123,6 +128,43 @@ export const SmartLayoutModal: React.FC<SmartLayoutModalProps> = ({
                 </div>
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* 1b. Sig'im va Zichlik rejimi */}
+        <div className="space-y-2 mb-4">
+          <label className="text-xs font-bold text-navy-800 uppercase tracking-wider block">
+            1b. Sig&apos;im va Xavfsizlik rejimi
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setDensityMode('max_capacity')}
+              className={`p-2.5 rounded-xl text-left border transition-all ${
+                densityMode === 'max_capacity'
+                  ? 'border-amber-500 bg-amber-50 ring-1 ring-amber-500'
+                  : 'border-cream-300 bg-cream-50'
+              }`}
+            >
+              <div className="text-xs font-bold text-navy-900">Maksimal Sig&apos;im</div>
+              <div className="text-[10px] text-gray-600 mt-0.5">
+                20 sm chet, 2.5 sm oraliq — eng ko&apos;p panel
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDensityMode('standard_engineering')}
+              className={`p-2.5 rounded-xl text-left border transition-all ${
+                densityMode === 'standard_engineering'
+                  ? 'border-purple-500 bg-purple-50 ring-1 ring-purple-500'
+                  : 'border-cream-300 bg-cream-50'
+              }`}
+            >
+              <div className="text-xs font-bold text-navy-900">Standart Muhandislik</div>
+              <div className="text-[10px] text-gray-600 mt-0.5">
+                40 sm chet, {optimalRowSpacing} sm qator oralig&apos;i
+              </div>
+            </button>
           </div>
         </div>
 
@@ -165,11 +207,10 @@ export const SmartLayoutModal: React.FC<SmartLayoutModalProps> = ({
                   key={m.id}
                   type="button"
                   onClick={() => setMode(m.id as AutoLayoutConfig['mode'])}
-                  className={`p-2.5 rounded-xl text-left border transition-all flex items-start gap-2 ${
-                    mode === m.id
-                      ? 'border-purple-500 bg-purple-50/70 ring-1 ring-purple-500'
-                      : 'border-cream-300 hover:border-cream-400 bg-cream-50'
-                  }`}
+                  className={`p-2.5 rounded-xl text-left border transition-all flex items-start gap-2 ${mode === m.id
+                    ? 'border-purple-500 bg-purple-50/70 ring-1 ring-purple-500'
+                    : 'border-cream-300 hover:border-cream-400 bg-cream-50'
+                    }`}
                 >
                   <Icon className={`w-4 h-4 mt-0.5 ${mode === m.id ? 'text-purple-600' : 'text-gray-400'}`} />
                   <div>
@@ -191,22 +232,20 @@ export const SmartLayoutModal: React.FC<SmartLayoutModalProps> = ({
             <button
               type="button"
               onClick={() => setRotation(0)}
-              className={`py-1.5 rounded-lg text-xs font-bold transition-all ${
-                rotation === 0
-                  ? 'bg-white text-navy-900 shadow-sm'
-                  : 'text-gray-500 hover:text-navy-900'
-              }`}
+              className={`py-1.5 rounded-lg text-xs font-bold transition-all ${rotation === 0
+                ? 'bg-white text-navy-900 shadow-sm'
+                : 'text-gray-500 hover:text-navy-900'
+                }`}
             >
               Vertikal (Portret • Tik)
             </button>
             <button
               type="button"
               onClick={() => setRotation(90)}
-              className={`py-1.5 rounded-lg text-xs font-bold transition-all ${
-                rotation === 90
-                  ? 'bg-white text-navy-900 shadow-sm'
-                  : 'text-gray-500 hover:text-navy-900'
-              }`}
+              className={`py-1.5 rounded-lg text-xs font-bold transition-all ${rotation === 90
+                ? 'bg-white text-navy-900 shadow-sm'
+                : 'text-gray-500 hover:text-navy-900'
+                }`}
             >
               Gorizontal (Peyzaj • Yotgan)
             </button>
@@ -223,22 +262,20 @@ export const SmartLayoutModal: React.FC<SmartLayoutModalProps> = ({
               <button
                 type="button"
                 onClick={() => setUseMaxCount(true)}
-                className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                  useMaxCount
-                    ? 'bg-purple-600 text-white'
-                    : 'bg-cream-200 text-navy-700'
-                }`}
+                className={`px-2 py-0.5 rounded text-[11px] font-bold ${useMaxCount
+                  ? 'bg-purple-600 text-white'
+                  : 'bg-cream-200 text-navy-700'
+                  }`}
               >
                 Maksimal sig'im
               </button>
               <button
                 type="button"
                 onClick={() => setUseMaxCount(false)}
-                className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                  !useMaxCount
-                    ? 'bg-purple-600 text-white'
-                    : 'bg-cream-200 text-navy-700'
-                }`}
+                className={`px-2 py-0.5 rounded text-[11px] font-bold ${!useMaxCount
+                  ? 'bg-purple-600 text-white'
+                  : 'bg-cream-200 text-navy-700'
+                  }`}
               >
                 Aniq son
               </button>

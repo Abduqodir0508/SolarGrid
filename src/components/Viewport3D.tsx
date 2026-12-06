@@ -3,7 +3,7 @@
 import React, { useRef, useEffect } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Roof, PlacedPanel, SimulationState } from '@/types/solar';
+import { Roof, PlacedPanel, SimulationState, SelectedEssConfig } from '@/types/solar';
 import { calculateSunPosition } from '@/utils/solarCalc';
 import { calculateEffectiveLightIntensity } from '@/utils/weatherService';
 import { SunShadowControls } from './SunShadowControls';
@@ -14,6 +14,8 @@ interface Viewport3DProps {
   panels: PlacedPanel[];
   simulation: SimulationState;
   onSimulationChange: (sim: SimulationState) => void;
+  essConfig?: SelectedEssConfig | null;
+  onRoofPositionChange?: (roofId: string, posX: number, posZ: number) => void;
 }
 
 /**
@@ -117,7 +119,8 @@ function buildRoofAndBrackets3D(
   targetRoof: Roof,
   panels: PlacedPanel[],
   texture: THREE.CanvasTexture | null,
-  isActive: boolean
+  isActive: boolean,
+  essConfig?: SelectedEssConfig | null
 ): THREE.Group {
   const W = targetRoof.width / 100;   // Tom eni (X o'qi)
   const D = targetRoof.height / 100;  // Tom uzunligi (Z o'qi)
@@ -405,8 +408,8 @@ function buildRoofAndBrackets3D(
       panelTiltedGroup.position.set(0, (frontLegH + rearLegH) / 2, 0);
       panelTiltedGroup.rotation.x = bracketTiltRad;
     } else {
-      // QIYA TOM: Past profilli reyka ustida tomga PARALLEL (lokal y = 0.06, jami roofThickness/2 + 0.08)
-      const railStandH = 0.06;
+      // QIYA TOM: 10 sm havo oralig'i (Standart) yoki 2 sm (Yopishtirilgan / Flush)
+      const railStandH = targetRoof.mountingGapMode === 'flush' ? 0.02 : 0.10;
       panelTiltedGroup.position.set(0, railStandH + pThickM / 2, 0);
       panelTiltedGroup.rotation.x = 0;
 
@@ -462,6 +465,81 @@ function buildRoofAndBrackets3D(
     roofGroupTilted.add(mountAssembly);
   });
 
+  // 4. 3D UY DEVORIGA BATAREYA (ESS) VA INVERTOR O'RNATISH
+  if (isActive && essConfig && (essConfig.batteryId || essConfig.inverterId)) {
+    const essGroup = new THREE.Group();
+    const bodyWhiteMat = new THREE.MeshStandardMaterial({
+      color: '#f8fafc',
+      roughness: 0.35,
+      metalness: 0.25,
+    });
+    const trimDarkMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      roughness: 0.45,
+      metalness: 0.6,
+    });
+    const ledGreenMat = new THREE.MeshBasicMaterial({ color: '#10b981' });
+
+    // Gibrid Invertor bloki (yuqori qism)
+    if (essConfig.inverterId || essConfig.batteryId) {
+      const invBox = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.62, 0.22), bodyWhiteMat);
+      invBox.position.set(0, 1.82, 0);
+      invBox.castShadow = true;
+      essGroup.add(invBox);
+
+      const invTop = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.24), trimDarkMat);
+      invTop.position.set(0, 2.13, 0);
+      essGroup.add(invTop);
+
+      const invLed = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.035, 0.02), ledGreenMat);
+      invLed.position.set(0, 1.92, 0.115);
+      essGroup.add(invLed);
+    }
+
+    // Batareya (ESS) bloki (pastki qism)
+    if (essConfig.batteryId) {
+      const batBox = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.85, 0.24), bodyWhiteMat);
+      batBox.position.set(0, 0.92, 0);
+      batBox.castShadow = true;
+      essGroup.add(batBox);
+
+      const batBase = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.1, 0.26), trimDarkMat);
+      batBase.position.set(0, 0.45, 0);
+      essGroup.add(batBase);
+
+      const batLed = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.04, 0.02), ledGreenMat);
+      batLed.position.set(0, 1.15, 0.125);
+      essGroup.add(batLed);
+
+      // Invertor va Batareya orasidagi kabellar (2 ta kanal)
+      const cableGeom = new THREE.CylinderGeometry(0.018, 0.018, 0.26, 8);
+      const cable1 = new THREE.Mesh(cableGeom, trimDarkMat);
+      cable1.position.set(-0.1, 1.42, 0);
+      essGroup.add(cable1);
+      const cable2 = new THREE.Mesh(cableGeom, trimDarkMat);
+      cable2.position.set(0.1, 1.42, 0);
+      essGroup.add(cable2);
+    }
+
+    const offsetRatio = Math.max(-0.65, Math.min(0.65, essConfig.offsetRatio ?? -0.35));
+    const wall = essConfig.wall || 'front';
+    if (wall === 'front') {
+      essGroup.position.set(offsetRatio * (wallW / 2 - 0.55), 0, projD / 2 + 0.14);
+      essGroup.rotation.y = 0;
+    } else if (wall === 'back') {
+      essGroup.position.set(offsetRatio * (wallW / 2 - 0.55), 0, -projD / 2 - 0.14);
+      essGroup.rotation.y = Math.PI;
+    } else if (wall === 'left') {
+      essGroup.position.set(-wallW / 2 - 0.14, 0, offsetRatio * (projD / 2 - 0.55));
+      essGroup.rotation.y = -Math.PI / 2;
+    } else {
+      essGroup.position.set(wallW / 2 + 0.14, 0, offsetRatio * (projD / 2 - 0.55));
+      essGroup.rotation.y = Math.PI / 2;
+    }
+
+    roofGroup.add(essGroup);
+  }
+
   roofGroup.rotation.y = THREE.MathUtils.degToRad(-targetRoof.azimuth + 180);
   roofGroup.add(roofGroupTilted);
 
@@ -474,6 +552,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   panels,
   simulation,
   onSimulationChange,
+  essConfig,
+  onRoofPositionChange,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -679,11 +759,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       });
 
       const isActive = r.id === roof.id;
-      const roof3D = buildRoofAndBrackets3D(r, roofPanels, panelTextureRef.current, isActive);
-      roof3D.position.x = totalCount > 1 ? roofCenterX : 0;
+      const roof3D = buildRoofAndBrackets3D(r, roofPanels, panelTextureRef.current, isActive, essConfig);
+      const hasCustomPos = r.positionX !== undefined || r.positionZ !== undefined;
+      roof3D.position.x = hasCustomPos ? (r.positionX ?? 0) : totalCount > 1 ? roofCenterX : 0;
+      roof3D.position.z = r.positionZ ?? 0;
       root.add(roof3D);
     });
-  }, [roof, roofs, panels]);
+  }, [roof, roofs, panels, essConfig]);
 
   return (
     <div className="relative w-full h-full bg-cream-100 overflow-hidden select-none">
@@ -697,21 +779,67 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       />
 
       {/* 3D Ma'lumot va Kronshteyn nishoni */}
-      <div className="absolute top-4 left-4 z-20 flex flex-wrap items-center gap-2 bg-white/95 dark:bg-navy-900/95 backdrop-blur-md px-3.5 py-1.5 rounded-2xl border border-cream-200 dark:border-navy-700 shadow-md text-xs font-semibold text-navy-900 dark:text-cream-100 pointer-events-none">
-        <span className="font-bold text-amber-600 dark:text-amber-400">🏠 3D Vizualizatsiya</span>
-        <span className="text-gray-300 dark:text-navy-700">|</span>
-        <span>Tom qiyaligi: {roof.pitch}°</span>
-        <span className="text-gray-300 dark:text-navy-700">|</span>
-        <span className="text-amber-600 dark:text-amber-400 font-bold">
-          {roof.pitch > 5
-            ? 'Parallel montaj (0°)'
-            : `Kronshteyn qiyaligi: ${Math.max(15, Math.min(35, roof.tiltAngle || 30))}°`}
-        </span>
-        {roofs.length > 1 && (
-          <>
-            <span className="text-gray-300 dark:text-navy-700">|</span>
-            <span className="text-purple-600 font-bold">{roofs.length} ta tom</span>
-          </>
+      <div className="absolute top-4 left-4 z-20 flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-2 bg-white/95 dark:bg-navy-900/95 backdrop-blur-md px-3.5 py-1.5 rounded-2xl border border-cream-200 dark:border-navy-700 shadow-md text-xs font-semibold text-navy-900 dark:text-cream-100 pointer-events-none">
+          <span className="font-bold text-amber-600 dark:text-amber-400">🏠 3D Vizualizatsiya</span>
+          <span className="text-gray-300 dark:text-navy-700">|</span>
+          <span>Tom qiyaligi: {roof.pitch}°</span>
+          <span className="text-gray-300 dark:text-navy-700">|</span>
+          <span className="text-amber-600 dark:text-amber-400 font-bold">
+            {roof.pitch > 5
+              ? `Parallel (${roof.mountingGapMode === 'flush' ? '2 sm' : '10 sm havo'})`
+              : `Kronshteyn: ${Math.max(15, Math.min(35, roof.tiltAngle || 30))}°`}
+          </span>
+          {roofs.length > 1 && (
+            <>
+              <span className="text-gray-300 dark:text-navy-700">|</span>
+              <span className="text-purple-600 font-bold">{roofs.length} ta tom</span>
+            </>
+          )}
+        </div>
+
+        {/* 2+ tom bo'lganda faol tomni 3D sahnada surish (X / Z) */}
+        {roofs.length > 1 && onRoofPositionChange && (
+          <div className="flex items-center gap-1.5 bg-white/95 dark:bg-navy-900/95 backdrop-blur-md px-3 py-1.5 rounded-xl border border-cream-200 dark:border-navy-700 shadow-md text-[11px] font-semibold text-navy-900 dark:text-cream-100 w-fit">
+            <span className="text-purple-700 dark:text-purple-300 font-bold truncate max-w-[90px]">
+              {roof.name}:
+            </span>
+            <button
+              type="button"
+              onClick={() => onRoofPositionChange(roof.id, (roof.positionX || 0) - 1, roof.positionZ || 0)}
+              className="px-1.5 py-0.5 bg-cream-100 dark:bg-navy-800 hover:bg-amber-100 rounded border border-cream-300 dark:border-navy-600"
+              title="Chapga 1m surish"
+            >
+              ←
+            </button>
+            <button
+              type="button"
+              onClick={() => onRoofPositionChange(roof.id, (roof.positionX || 0) + 1, roof.positionZ || 0)}
+              className="px-1.5 py-0.5 bg-cream-100 dark:bg-navy-800 hover:bg-amber-100 rounded border border-cream-300 dark:border-navy-600"
+              title="O'ngga 1m surish"
+            >
+              →
+            </button>
+            <button
+              type="button"
+              onClick={() => onRoofPositionChange(roof.id, roof.positionX || 0, (roof.positionZ || 0) - 1)}
+              className="px-1.5 py-0.5 bg-cream-100 dark:bg-navy-800 hover:bg-amber-100 rounded border border-cream-300 dark:border-navy-600"
+              title="Orqaga 1m surish"
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              onClick={() => onRoofPositionChange(roof.id, roof.positionX || 0, (roof.positionZ || 0) + 1)}
+              className="px-1.5 py-0.5 bg-cream-100 dark:bg-navy-800 hover:bg-amber-100 rounded border border-cream-300 dark:border-navy-600"
+              title="Oldinga 1m surish"
+            >
+              ↓
+            </button>
+            <span className="font-mono text-[10px] text-gray-500 ml-1">
+              ({roof.positionX || 0}m, {roof.positionZ || 0}m)
+            </span>
+          </div>
         )}
       </div>
     </div>

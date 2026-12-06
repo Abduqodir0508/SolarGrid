@@ -58,6 +58,11 @@ export const RoofConfigDrawer: React.FC<RoofConfigDrawerProps> = ({
   const [pitch, setPitch] = useState<number>(roof.pitch);
   const [azimuth, setAzimuth] = useState<number>(roof.azimuth);
   const [tiltAngle, setTiltAngle] = useState<number>(roof.tiltAngle || 30);
+  const [mountingGapMode, setMountingGapMode] = useState<'standard' | 'flush'>(
+    roof.mountingGapMode || 'standard'
+  );
+  const [positionX, setPositionX] = useState<number>(roof.positionX || 0);
+  const [positionZ, setPositionZ] = useState<number>(roof.positionZ || 0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Faol tom o'zgarganda formani yangilash
@@ -68,6 +73,9 @@ export const RoofConfigDrawer: React.FC<RoofConfigDrawerProps> = ({
     setPitch(roof.pitch);
     setAzimuth(roof.azimuth);
     setTiltAngle(roof.tiltAngle || 30);
+    setMountingGapMode(roof.mountingGapMode || 'standard');
+    setPositionX(roof.positionX || 0);
+    setPositionZ(roof.positionZ || 0);
     setErrorMsg(null);
   }, [roof]);
 
@@ -108,6 +116,9 @@ export const RoofConfigDrawer: React.FC<RoofConfigDrawerProps> = ({
       pitch: validPitch,
       azimuth: validAzimuth,
       tiltAngle: validTilt,
+      mountingGapMode,
+      positionX,
+      positionZ,
     });
 
     setErrorMsg(null);
@@ -379,6 +390,96 @@ export const RoofConfigDrawer: React.FC<RoofConfigDrawerProps> = ({
                 </div>
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* 4b. Montaj oralig'i (Havo aylanishi) va 3D Joylashuv */}
+        <div className="space-y-3 mb-5">
+          <label className="text-xs font-bold text-navy-800 dark:text-cream-200 uppercase tracking-wider block">
+            5. Montaj oralig&apos;i (Havo aylanishi) va Joylashuv
+          </label>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setMountingGapMode('standard')}
+              className={`p-3 rounded-xl text-left border transition-all ${
+                mountingGapMode === 'standard'
+                  ? 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 ring-1 ring-emerald-500'
+                  : 'border-cream-300 dark:border-navy-700 bg-cream-50 dark:bg-navy-800'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs font-bold text-navy-900 dark:text-white">
+                <span>Standart (10 sm havo oralig&apos;i)</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500 text-white font-bold">
+                  100%
+                </span>
+              </div>
+              <p className="text-[10px] text-gray-600 dark:text-cream-300 mt-1">
+                Tavsiya etiladi: panellar ostida havo aylanib, qizib ketishning oldini oladi.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMountingGapMode('flush')}
+              className={`p-3 rounded-xl text-left border transition-all ${
+                mountingGapMode === 'flush'
+                  ? 'border-amber-500 bg-amber-50/80 dark:bg-amber-950/40 ring-1 ring-amber-500'
+                  : 'border-cream-300 dark:border-navy-700 bg-cream-50 dark:bg-navy-800'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs font-bold text-navy-900 dark:text-white">
+                <span>Yopishtirilgan (Flush / 2 sm)</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500 text-navy-950 font-bold">
+                  -10%
+                </span>
+              </div>
+              <p className="text-[10px] text-gray-600 dark:text-cream-300 mt-1">
+                Tomga yaqin turadi, lekin qizish hisobiga quvvat 10% ga kamayadi.
+              </p>
+            </button>
+          </div>
+
+          {mountingGapMode === 'flush' && (
+            <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-[11px] text-amber-900 dark:text-amber-200 flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                Diqqat: Havo aylanishi cheklangani sababli ishlab chiqarish quvvati avtomatik <strong>-10%</strong> kamaytirildi.
+              </span>
+            </div>
+          )}
+
+          {/* 3D/2D Joylashuv (X / Z metrda) */}
+          <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-cream-50 dark:bg-navy-800 border border-cream-200 dark:border-navy-700">
+            <div>
+              <span className="text-[11px] font-bold text-navy-800 dark:text-cream-200 block mb-1">
+                Joylashuv X (Chap/O&apos;ng, m): {positionX} m
+              </span>
+              <input
+                type="range"
+                min={-30}
+                max={30}
+                step={0.5}
+                value={positionX}
+                onChange={(e) => setPositionX(parseFloat(e.target.value))}
+                className="w-full h-1.5 bg-cream-200 dark:bg-navy-700 rounded-lg appearance-none cursor-pointer accent-amber-500"
+              />
+            </div>
+            <div>
+              <span className="text-[11px] font-bold text-navy-800 dark:text-cream-200 block mb-1">
+                Joylashuv Z (Old/Orqa, m): {positionZ} m
+              </span>
+              <input
+                type="range"
+                min={-30}
+                max={30}
+                step={0.5}
+                value={positionZ}
+                onChange={(e) => setPositionZ(parseFloat(e.target.value))}
+                className="w-full h-1.5 bg-cream-200 dark:bg-navy-700 rounded-lg appearance-none cursor-pointer accent-amber-500"
+              />
+            </div>
           </div>
         </div>
 

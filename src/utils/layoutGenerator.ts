@@ -21,20 +21,29 @@ export function generateSmartLayout(
   const panelW = rotation === 0 ? spec.width : spec.height;
   const panelH = rotation === 0 ? spec.height : spec.width;
 
-  // 1. Yonma-yon bo'shliq (2–3 sm, default 2.5 sm)
+  const isMaxCapacity = config.densityMode === 'max_capacity';
+
+  // 1. Yonma-yon bo'shliq (2.5 sm)
   const colSpacing = config.colSpacingCm ?? COLUMN_GAP_CM;
 
   // 2. Qatorlar oralig'i:
-  // - Tekis tomda (pitch <= 5°): 50–120 sm (soya tushmaslik uchun)
-  // - Qiya tomda (pitch > 5°): 25 sm texnik yurish yo'lagi
+  // - Maksimal sig'im rejimida: 2.5 sm (oldindagi bo'sh joylarni ham to'ldiradi)
+  // - Standart muhandislik rejimida: tekis tomda 50-120 sm, qiya tomda 25 sm
   const isFlatRoof = (roof.pitch || 0) <= 5;
-  const rowSpacing =
-    config.spacingCm && config.spacingCm >= (isFlatRoof ? 50 : 20)
+  const rowSpacing = isMaxCapacity
+    ? COLUMN_GAP_CM
+    : config.spacingCm && config.spacingCm >= (isFlatRoof ? 50 : 20)
       ? config.spacingCm
       : calculateOptimalRowSpacing(roof.tiltAngle || 30, panelH, roof.pitch || 0);
 
-  // 3. Tom chetlaridan xavfsizlik chegarasi (kamida 40 sm)
-  const margin = config.marginCm && config.marginCm >= 40 ? config.marginCm : ROOF_SAFETY_MARGIN_CM;
+  // 3. Tom chetlaridan xavfsizlik chegarasi:
+  // - Maksimal sig'im: 20 sm
+  // - Standart muhandislik: 40 sm
+  const margin = isMaxCapacity
+    ? 20
+    : config.marginCm && config.marginCm >= 40
+      ? config.marginCm
+      : ROOF_SAFETY_MARGIN_CM;
 
   // Foydalanish mumkin bo'lgan maksimal maydon
   const availW = Math.max(0, roof.width - 2 * margin);

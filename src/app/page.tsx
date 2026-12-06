@@ -8,6 +8,7 @@ import {
   SolarPanelSpec,
   SimulationState,
   FinancialSettings,
+  SelectedEssConfig,
 } from '@/types/solar';
 import { DEFAULT_SOLAR_PANELS, DEFAULT_FINANCIAL_SETTINGS } from '@/constants/solarPanels';
 import {
@@ -44,6 +45,7 @@ import { AlertTriangle, Plus, Layers, Sliders, Check, Pencil, X } from 'lucide-r
 
 import { Header } from '@/components/Header';
 import { Canvas2D } from '@/components/Canvas2D';
+import { MasterPlan2D } from '@/components/MasterPlan2D';
 import { Viewport3D } from '@/components/Viewport3D';
 import { RoofConfigDrawer } from '@/components/RoofConfigDrawer';
 import { PanelCatalogSheet } from '@/components/PanelCatalogSheet';
@@ -100,6 +102,7 @@ export default function SolarGridApp() {
 
   // 3. Ko'rinish va Simulyatsiya (joriy oy bo'yicha default fasl, mountda yangilanadi)
   const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
+  const [showMasterPlan2D, setShowMasterPlan2D] = useState<boolean>(false);
   const [simulation, setSimulation] = useState<SimulationState>({
     time: 13.0,
     season: 'winter',
@@ -623,6 +626,33 @@ export default function SolarGridApp() {
     }
   };
 
+  // Tomlar bo'yicha yordamchi funksiya: 3D/2D Master Plan da joylashuvni yangilash
+  const handleUpdateRoofPosition = (roofId: string, posX: number, posZ: number) => {
+    updateCurrentProject((prev) => {
+      const list = prev.roofs && prev.roofs.length > 0 ? prev.roofs : [prev.roof];
+      const nextRoofs = list.map((r) =>
+        r.id === roofId ? { ...r, positionX: posX, positionZ: posZ } : r
+      );
+      const updatedActive =
+        prev.roof.id === roofId
+          ? { ...prev.roof, positionX: posX, positionZ: posZ }
+          : prev.roof;
+      return {
+        ...prev,
+        roof: updatedActive,
+        roofs: nextRoofs,
+      };
+    });
+  };
+
+  // Batareya (ESS) va Invertor konfiguratsiyasini yangilash
+  const handleEssConfigChange = (config: SelectedEssConfig | null) => {
+    updateCurrentProject((prev) => ({
+      ...prev,
+      essConfig: config,
+    }));
+  };
+
   // Umumiy hisob-kitob (Barcha tomlar bo'yicha jamlangan)
   const multiRoofSummary = calculateMultiRoofMetrics(
     roofsList,
@@ -824,19 +854,42 @@ export default function SolarGridApp() {
             <Sliders className="w-3 h-3" />
             <span>Sozlash</span>
           </button>
+          {viewMode === '2d' && roofsList.length > 1 && (
+            <button
+              type="button"
+              onClick={() => setShowMasterPlan2D((v) => !v)}
+              className={`ml-1 px-2.5 py-1 rounded-lg font-bold border transition-all ${
+                showMasterPlan2D
+                  ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
+                  : 'bg-purple-50 hover:bg-purple-100 text-purple-800 border-purple-200'
+              }`}
+            >
+              {showMasterPlan2D ? 'Faol tomga qaytish' : 'Barcha tomlar (Umumiy chizma)'}
+            </button>
+          )}
         </div>
       </div>
 
       {/* 2. Asosiy Chizma / Simulyatsiya Maydoni */}
       <main className="flex-1 relative w-full h-[calc(100vh-95px)] overflow-hidden">
         {viewMode === '2d' ? (
-          <Canvas2D
-            roof={activeRoof}
-            panels={activeRoofPanels}
-            onPanelsChange={handlePanelsChange}
-            selectedPanelId={selectedPanelId}
-            onSelectPanel={setSelectedPanelId}
-          />
+          showMasterPlan2D && roofsList.length > 1 ? (
+            <MasterPlan2D
+              roofs={roofsList}
+              activeRoofId={activeRoof.id}
+              panels={currentProject.panels}
+              onSelectRoof={handleSelectRoof}
+              onUpdateRoofPosition={handleUpdateRoofPosition}
+            />
+          ) : (
+            <Canvas2D
+              roof={activeRoof}
+              panels={activeRoofPanels}
+              onPanelsChange={handlePanelsChange}
+              selectedPanelId={selectedPanelId}
+              onSelectPanel={setSelectedPanelId}
+            />
+          )
         ) : (
           <Viewport3D
             roof={activeRoof}
@@ -844,6 +897,8 @@ export default function SolarGridApp() {
             panels={currentProject.panels}
             simulation={simulation}
             onSimulationChange={setSimulation}
+            essConfig={currentProject.essConfig}
+            onRoofPositionChange={handleUpdateRoofPosition}
           />
         )}
       </main>
@@ -863,6 +918,8 @@ export default function SolarGridApp() {
         onClearPanels={handleClearPanels}
         customPanels={customPanels}
         onAddCustomSpec={handleAddCustomSpec}
+        essConfig={currentProject.essConfig}
+        onEssConfigChange={handleEssConfigChange}
       />
 
       {/* 4. Loyihalar Papkasi Modali */}

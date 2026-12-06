@@ -9,6 +9,9 @@ export interface Roof {
   azimuth: number;     // 0° - 360° (180° = Janub, 90° = Sharq, 270° = G'arb, 0° = Shimol)
   tiltAngle: number;   // Panellarning kronshteyn qiyalik burchagi (20° - 35°, O'zbekiston uchun 30° - 35°)
   material?: 'metal_sheet' | 'tile' | 'flat_concrete' | 'slate';
+  mountingGapMode?: 'standard' | 'flush'; // 'standard' = 10 sm havo oralig'i (100%), 'flush' = 2 sm (-10%)
+  positionX?: number;  // 3D va 2D Master Plan da X siljish (metrda)
+  positionZ?: number;  // 3D va 2D Master Plan da Z siljish (metrda)
 }
 
 export interface SolarPanelSpec {
@@ -22,7 +25,26 @@ export interface SolarPanelSpec {
   efficiency: number;  // Foiz (masalan 22.8%)
   priceEstimated: number; // Taxminiy narxi so'mda
   color: string;
+  category?: 'monocrystalline' | 'bifacial';
   isCustom?: boolean;
+}
+
+export interface EssEquipmentSpec {
+  id: string;
+  brand: string;
+  model: string;
+  type: 'battery' | 'inverter';
+  capacityKwh: number; // Batareya sig'imi (kWh), invertor uchun 0
+  powerKw: number;     // Quvvati (kW)
+  priceUzs: number;    // Taxminiy narxi (so'm)
+  description: string;
+}
+
+export interface SelectedEssConfig {
+  batteryId?: string | null;
+  inverterId?: string | null;
+  wall: 'front' | 'back' | 'left' | 'right';
+  offsetRatio: number; // -0.7 dan +0.7 gacha devor bo'ylab surish
 }
 
 export interface PlacedPanel {
@@ -101,6 +123,7 @@ export interface RulerMeasurement {
 export interface AutoLayoutConfig {
   specId: string;
   mode: 'max_fit' | 'center_row' | 'center_grid' | 'top_aligned';
+  densityMode?: 'max_capacity' | 'standard_engineering';
   targetCount?: number;
   rotation: 0 | 90;
   spacingCm: number;      // Qatorlar orasidagi masofa (shading oraliq: 50 - 120 sm)
@@ -122,6 +145,7 @@ export interface ProjectData {
   activeRoofId?: string; // Faol tom ID si
   panels: PlacedPanel[];
   financialSettings: FinancialSettings;
+  essConfig?: SelectedEssConfig | null;
   createdAt: string;
   updatedAt: string;
 }

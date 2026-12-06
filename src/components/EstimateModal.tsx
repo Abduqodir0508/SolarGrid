@@ -4,6 +4,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import confetti from 'canvas-confetti';
 import { ProjectData, WeatherData } from '@/types/solar';
 import { calculateMultiRoofMetrics } from '@/utils/solarCalc';
+import { DEFAULT_ESS_EQUIPMENT } from '@/constants/solarPanels';
 import {
   Printer,
   X,
@@ -55,6 +56,16 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
   );
   const [systemCostPerKw, setSystemCostPerKw] = useState<number>(
     (project.financialSettings?.systemCostPerWatt || 7200) * 1000
+  );
+  const [selfConsumptionPct, setSelfConsumptionPct] = useState<number>(40);
+
+  const selectedBattery = useMemo(
+    () => DEFAULT_ESS_EQUIPMENT.find((e) => e.id === project.essConfig?.batteryId) || null,
+    [project.essConfig?.batteryId]
+  );
+  const selectedInverter = useMemo(
+    () => DEFAULT_ESS_EQUIPMENT.find((e) => e.id === project.essConfig?.inverterId) || null,
+    [project.essConfig?.inverterId]
   );
 
   // Loyiha o'zgarganda boshlang'ich tariflarni sinxronlash
@@ -147,11 +158,15 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
         totalPrice: panelsTotal,
       },
       {
-        name: `Tarmoq / Gibrid Invertor (${inverterKw} kVt)`,
-        spec: '3-fazali MPPT nazoratchi, Wi-Fi monitoring bilan',
+        name: selectedInverter
+          ? `${selectedInverter.brand} ${selectedInverter.model}`
+          : `Tarmoq / Gibrid Invertor (${inverterKw} kVt)`,
+        spec: selectedInverter
+          ? selectedInverter.description
+          : '3-fazali MPPT nazoratchi, Wi-Fi monitoring bilan',
         qty: '1 dona',
-        unitPrice: inverterTotal,
-        totalPrice: inverterTotal,
+        unitPrice: selectedInverter ? selectedInverter.priceUzs : inverterTotal,
+        totalPrice: selectedInverter ? selectedInverter.priceUzs : inverterTotal,
       },
       {
         name: 'Alyuminiy kronshteyn va profillar komplekti',
@@ -176,21 +191,53 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
       },
     ];
 
+    if (selectedBattery) {
+      items.push({
+        name: `${selectedBattery.brand} ${selectedBattery.model}`,
+        spec: selectedBattery.description,
+        qty: '1 dona',
+        unitPrice: selectedBattery.priceUzs,
+        totalPrice: selectedBattery.priceUzs,
+      });
+    }
+
+    const totalCapexWithEss = items.reduce((s, it) => s + it.totalPrice, 0);
+
     return {
       avgPanelWatt,
       inverterKw,
       railMeters,
       cableMeters,
       items,
-      capex,
+      capex: totalCapexWithEss,
     };
-  }, [metrics.totalPanels, metrics.totalCapacityKw, metrics.totalEstimatedCostUzs, project.panels]);
+  }, [
+    metrics.totalPanels,
+    metrics.totalCapacityKw,
+    metrics.totalEstimatedCostUzs,
+    project.panels,
+    selectedBattery,
+    selectedInverter,
+  ]);
 
-  // ROI, Payback va 25 yillik Sof Foyda (0.5%/yil degradatsiya bilan)
+  // ROI, Payback va 25 yillik Sof Foyda (0.5%/yil degradatsiya bilan) + O'z iste'moli vs Tarmoqqa sotish
   const financialForecast = useMemo(() => {
-    const capex = metrics.totalEstimatedCostUzs;
-    const annualSavings = metrics.annualSavingsUzs;
-    const totalMonths = metrics.roiMonths;
+    const capex = bomData.capex || metrics.totalEstimatedCostUzs;
+    const selfRatio = Math.max(0, Math.min(100, selfConsumptionPct)) / 100;
+    const exportRatio = 1 - selfRatio;
+
+    const monthlySelfKwh = metrics.monthlyProductionKwh * selfRatio;
+    const monthlyExportKwh = metrics.monthlyProductionKwh * exportRatio;
+    const monthlySelfSavingsUzs = Math.round(
+      monthlySelfKwh * effectiveFinancial.electricityPricePerKwh
+    );
+    // Davlat tarmog'iga ("Quyoshli xonadon") sotish tarifi: 1 000 so'm/kVt·s
+    const monthlyExportIncomeUzs = Math.round(monthlyExportKwh * 1000);
+    const totalMonthlyBenefitUzs = monthlySelfSavingsUzs + monthlyExportIncomeUzs;
+    const annualSavings = totalMonthlyBenefitUzs * 12;
+
+    const totalMonths =
+      totalMonthlyBenefitUzs > 0 ? Math.round(capex / totalMonthlyBenefitUzs) : 0;
     const paybackYears = Math.floor(totalMonths / 12);
     const paybackRemMonths = totalMonths % 12;
 
@@ -227,13 +274,23 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
       paybackYears,
       paybackRemMonths,
       totalMonths,
+      monthlySelfSavingsUzs,
+      monthlyExportIncomeUzs,
+      totalMonthlyBenefitUzs,
       netProfit5: rev5 - capex,
       netProfit10: rev10 - capex,
       netProfit25: rev25 - capex,
       milestones,
       quyoshliXonadonAnnual,
     };
-  }, [metrics.totalEstimatedCostUzs, metrics.annualSavingsUzs, metrics.roiMonths, metrics.annualProductionKwh]);
+  }, [
+    bomData.capex,
+    metrics.totalEstimatedCostUzs,
+    metrics.monthlyProductionKwh,
+    metrics.annualProductionKwh,
+    effectiveFinancial.electricityPricePerKwh,
+    selfConsumptionPct,
+  ]);
 
   if (!isOpen) return null;
 
@@ -362,7 +419,7 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-[11px] font-bold text-navy-800 mb-1">
                 Elektr energiya tarifi (so&apos;m / kVt·s)
@@ -378,7 +435,7 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
             </div>
             <div>
               <label className="block text-[11px] font-bold text-navy-800 mb-1">
-                1 kVt tizim narxi — to&apos;liq kalit topshirish (so&apos;m / kVt)
+                1 kVt tizim narxi — kalit topshirish (so&apos;m / kVt)
               </label>
               <input
                 type="number"
@@ -387,6 +444,20 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
                 value={systemCostPerKw}
                 onChange={(e) => setSystemCostPerKw(Number(e.target.value) || 0)}
                 className="w-full px-3 py-2 bg-white border border-amber-200 rounded-xl text-xs font-bold text-navy-950 focus:outline-none focus:ring-2 focus:ring-amber-400"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-navy-800 mb-1">
+                Uyning o&apos;z iste&apos;moli: {selfConsumptionPct}% (Sotuv: {100 - selfConsumptionPct}%)
+              </label>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={selfConsumptionPct}
+                onChange={(e) => setSelfConsumptionPct(Number(e.target.value))}
+                className="w-full h-2 mt-2 bg-amber-200 rounded-lg appearance-none cursor-pointer accent-emerald-600"
               />
             </div>
           </div>
@@ -630,42 +701,42 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
               </h3>
             </div>
 
-            {/* Asosiy 4 ta ko'rsatkich kartochkalari */}
+            {/* Asosiy ko'rsatkich kartochkalari (Tejamkorlik va Pul ishlash alohida) */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="bg-cream-100/80 p-3 rounded-2xl border border-cream-200">
                 <span className="text-[10px] font-bold text-navy-700 uppercase block">
-                  Jami Quvvat:
+                  Jami Quvvat &amp; Generatsiya:
                 </span>
-                <span className="text-xl sm:text-2xl font-black text-navy-950">
+                <span className="text-xl font-black text-navy-950">
                   {metrics.totalCapacityKw} <span className="text-xs font-semibold">kVt</span>
                 </span>
-                <span className="text-[10px] text-gray-500 block mt-0.5">
-                  {metrics.totalPanels} ta panel ({roofsList.length} ta tomda)
+                <span className="text-[10px] text-amber-700 font-bold block mt-0.5">
+                  {metrics.monthlyProductionKwh} kVt·s/oy ({metrics.totalPanels} ta)
                 </span>
               </div>
 
               <div className="bg-cream-100/80 p-3 rounded-2xl border border-cream-200">
                 <span className="text-[10px] font-bold text-navy-700 uppercase block">
-                  Ishlab Chiqarish:
+                  Oylik Elektr Tejamkorligi ({selfConsumptionPct}%):
                 </span>
-                <span className="text-xl sm:text-2xl font-black text-amber-600">
-                  {metrics.monthlyProductionKwh} <span className="text-xs font-semibold">kVt·s/oy</span>
-                </span>
-                <span className="text-[10px] text-gray-500 block mt-0.5">
-                  Yiliga ~{metrics.annualProductionKwh.toLocaleString('ru-RU')} kVt·s
-                </span>
-              </div>
-
-              <div className="bg-cream-100/80 p-3 rounded-2xl border border-cream-200">
-                <span className="text-[10px] font-bold text-navy-700 uppercase block">
-                  Tejamkorlik ({effectiveFinancial.electricityPricePerKwh} so&apos;m):
-                </span>
-                <span className="text-base sm:text-lg font-black text-emerald-700 block mt-0.5">
-                  {formatUzs(metrics.monthlySavingsUzs)}
-                  <span className="text-[10px] font-semibold"> /oy</span>
+                <span className="text-base sm:text-lg font-black text-navy-950 block mt-0.5">
+                  {formatUzs(financialForecast.monthlySelfSavingsUzs)}
                 </span>
                 <span className="text-[10px] text-gray-600 block mt-0.5">
-                  Yillik: {formatUzs(metrics.annualSavingsUzs)}
+                  O&apos;z ehtiyoji uchun tejalgan ({effectiveFinancial.electricityPricePerKwh} so&apos;m)
+                </span>
+              </div>
+
+              <div className="bg-emerald-50 p-3 rounded-2xl border border-emerald-200">
+                <span className="text-[10px] font-bold text-emerald-800 uppercase block">
+                  Tarmoqqa Sotish / Pul Ishlash ({100 - selfConsumptionPct}%):
+                </span>
+                <span className="text-base sm:text-lg font-black text-emerald-700 block mt-0.5">
+                  +{formatUzs(financialForecast.monthlyExportIncomeUzs)}
+                  <span className="text-[10px] font-semibold"> /oy</span>
+                </span>
+                <span className="text-[10px] text-emerald-700 block mt-0.5">
+                  &ldquo;Quyoshli xonadon&rdquo; (1 000 so&apos;m/kVt·s)
                 </span>
               </div>
 
@@ -685,6 +756,28 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
                 </span>
               </div>
             </div>
+
+            {/* Batareya (ESS) zaxirasi va avtonom ishlash vaqti */}
+            {selectedBattery && (
+              <div className="bg-sky-50 border border-sky-200 rounded-2xl px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <strong className="text-sky-950 block">
+                    🔋 Batareya Zaxirasi (ESS): {selectedBattery.brand} {selectedBattery.model}
+                  </strong>
+                  <span className="text-[11px] text-sky-800">
+                    Sig&apos;imi: <strong>{selectedBattery.capacityKwh} kWh</strong> · Chiroq o&apos;chganda uyni{' '}
+                    <strong>
+                      ~{Math.max(2, Math.round(selectedBattery.capacityKwh / 1.5))}–
+                      {Math.max(3, Math.round(selectedBattery.capacityKwh / 1.1))} soat
+                    </strong>{' '}
+                    avtonom ta&apos;minlaydi
+                  </span>
+                </div>
+                <strong className="font-mono text-sky-900 text-sm">
+                  {formatUzs(selectedBattery.priceUzs)}
+                </strong>
+              </div>
+            )}
 
             {/* "Quyoshli xonadon" benchmark eslatmasi */}
             {effectiveFinancial.electricityPricePerKwh !== 1000 && metrics.annualProductionKwh > 0 && (
