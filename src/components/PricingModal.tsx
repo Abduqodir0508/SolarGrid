@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Crown,
   Check,
@@ -17,7 +17,7 @@ import {
   Copy,
   Hash,
 } from 'lucide-react';
-import { ProDetails, getUserAccountId } from '@/lib/supabase';
+import { ProDetails, getUserAccountId, ensureUserProfile } from '@/lib/supabase';
 
 interface PricingModalProps {
   isOpen: boolean;
@@ -40,6 +40,12 @@ export const PricingModal: React.FC<PricingModalProps> = ({
   proDetails,
 }) => {
   const [copiedId, setCopiedId] = useState(false);
+
+  useEffect(() => {
+    if (isOpen && currentUser?.id) {
+      ensureUserProfile(currentUser);
+    }
+  }, [isOpen, currentUser]);
 
   if (!isOpen) return null;
 

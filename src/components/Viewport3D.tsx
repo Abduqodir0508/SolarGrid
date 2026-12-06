@@ -263,24 +263,24 @@ function buildRoofAndBrackets3D(
     roofGroup.add(rightWin);
   }
 
-  // 2. TOM PLITASI VA ANTRASIT QOPLAMA (roofMesh ostki yuzasi uy devorlariga 0 mm tegib turadi)
+  // 2. TOM PLITASI VA TOZA OQ QOPLAMA (roofMesh ostki yuzasi uy devorlariga 0 mm tegib turadi)
   const roofGeom = new THREE.BoxGeometry(W, roofThicknessM, D);
   const roofMat = new THREE.MeshStandardMaterial({
-    color: '#1e293b',
-    roughness: 0.48,
-    metalness: 0.35,
+    color: '#f8fafc',
+    roughness: 0.6,
+    metalness: 0.1,
   });
   const roofMesh = new THREE.Mesh(roofGeom, roofMat);
   roofMesh.receiveShadow = true;
   roofMesh.castShadow = true;
 
-  // Profnastil / cherepitsa chiziqlari
+  // Yengil tom qoplama chiziqlari (oq tom ustida panellar yaqqol ajralib turishi uchun)
   const ribCount = Math.max(4, Math.floor(W / 0.55));
-  const ribGeom = new THREE.BoxGeometry(0.03, 0.025, D * 0.99);
+  const ribGeom = new THREE.BoxGeometry(0.03, 0.02, D * 0.99);
   const ribMat = new THREE.MeshStandardMaterial({
-    color: '#0f172a',
-    roughness: 0.4,
-    metalness: 0.5,
+    color: '#e2e8f0',
+    roughness: 0.55,
+    metalness: 0.15,
   });
   for (let i = 1; i < ribCount; i++) {
     const rx = -W / 2 + (W * i) / ribCount;
@@ -300,12 +300,10 @@ function buildRoofAndBrackets3D(
   roofGroupTilted.rotation.x = tiltRad; // +Z past (eave), -Z tepa (ridge)
   roofGroupTilted.add(roofMesh);
 
-  // Faol tom hoshiyasi
-  if (isActive) {
-    const edgeGeom = new THREE.EdgesGeometry(roofGeom);
-    const edgeMat = new THREE.LineBasicMaterial({ color: '#f59e0b', linewidth: 2 });
-    roofMesh.add(new THREE.LineSegments(edgeGeom, edgeMat));
-  }
+  // Tom chetidagi karniz hoshiyasi (och kulrang #cbd5e1)
+  const borderEdgeGeom = new THREE.EdgesGeometry(roofGeom);
+  const borderEdgeMat = new THREE.LineBasicMaterial({ color: '#cbd5e1', linewidth: 2 });
+  roofMesh.add(new THREE.LineSegments(borderEdgeGeom, borderEdgeMat));
 
   // Materiallar (Panellar)
   const panelSurfaceMat = new THREE.MeshPhysicalMaterial({

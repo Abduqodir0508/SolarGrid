@@ -365,7 +365,8 @@ export async function findUserInSupabase(term: string): Promise<UserAccountInfo 
     }
 
     const normalizedId = rawTerm.toUpperCase();
-    const sgId = normalizedId.startsWith('SG-') ? normalizedId : `SG-${normalizedId}`;
+    const rawCode = normalizedId.replace(/^SG-/, '');
+    const sgId = `SG-${rawCode}`;
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawTerm);
 
     // 1. `public.users` jadvalidan `account_id` (yoki `user_id`) bo'yicha qidirish
@@ -418,6 +419,7 @@ export async function findUserInSupabase(term: string): Promise<UserAccountInfo 
       const metaId = String(u.user_metadata?.account_id || '').trim().toUpperCase();
       return (
         u.id.toLowerCase() === rawTerm.toLowerCase() ||
+        (rawCode.length >= 6 && u.id.toLowerCase().startsWith(rawCode.toLowerCase())) ||
         derived === normalizedId ||
         derived === sgId ||
         (metaId && (metaId === normalizedId || metaId === sgId)) ||
