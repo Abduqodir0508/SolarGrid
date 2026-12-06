@@ -351,66 +351,49 @@ async function upsertPublicUserRow(payload: {
   }
 }
 
+export interface LookupResult {
+  account: UserAccountInfo | null;
+  errorMessage?: string | null;
+}
+
 /**
  * Supabase `users` va `auth.users` dan Account ID (SG-XXXXXX yoki UUID) bo'yicha foydalanuvchini topish
  * Service Role Key bilan ishlaydi (RLS cheklovlarisiz)
  */
-export async function findUserInSupabase(term: string): Promise<UserAccountInfo | null> {
+export async function findUserWithStatus(term: string): Promise<LookupResult> {
   try {
-    const rawTerm = term.trim();
-    if (!rawTerm) return null;
+    const rawTerm = term.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+    if (!rawTerm) return { account: null };
 
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
-      console.error('[Bot] SUPABASE_SERVICE_ROLE_KEY is missing in environment variables!');
+      const msg =
+        'SUPABASE_SERVICE_ROLE_KEY muhit o‘zgaruvchisi topilmadi (Vercel Environment Variables ni tekshiring).';
+      console.error('[Bot]', msg);
+      return { account: null, errorMessage: msg };
     }
 
-    const normalizedId = rawTerm.toUpperCase();
+    const normalizedId = rawTerm.replace(/\s+/g, '').toUpperCase();
     const rawCode = normalizedId.replace(/^SG-/, '');
     const sgId = `SG-${rawCode}`;
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawTerm);
 
     // 1. `public.users` jadvalidan `account_id` (yoki `user_id`) bo'yicha qidirish
-    let userRow: any = null;
-    let userQueryError: any = null;
-
-    if (isUuid) {
-      const res = await supabaseAdmin
-        .from('users')
-        .select('*')
-        .eq('user_id', rawTerm.toLowerCase())
-        .maybeSingle();
-      userRow = res.data;
-      userQueryError = res.error;
-    } else {
-      const res = await supabaseAdmin
-        .from('users')
-        .select('*')
-        .ilike('account_id', sgId)
-        .maybeSingle();
-      userRow = res.data;
-      userQueryError = res.error;
-    }
+    const { data: userRow, error: userQueryError } = isUuid
+      ? await supabaseAdmin.from('users').select('*').eq('user_id', rawTerm.toLowerCase()).maybeSingle()
+      : await supabaseAdmin.from('users').select('*').ilike('account_id', sgId).maybeSingle();
 
     if (userQueryError) {
-      console.error('[Bot] Supabase query error on table "public.users" (column "account_id"):', {
-        table: 'public.users',
-        column: isUuid ? 'user_id' : 'account_id',
-        queriedValue: isUuid ? rawTerm.toLowerCase() : sgId,
-        code: userQueryError.code,
-        message: userQueryError.message,
-        details: userQueryError.details,
-        hint: userQueryError.hint,
-      });
+      console.error('Supabase lookup error:', userQueryError);
     }
 
-    // 2. Auth foydalanuvchilarini tekshirish (UUID/email/full_name boyitish va fallback uchun)
+    // 2. Auth foydalanuvchilarini tekshirish (UUID boshi `d7aade` bo'yicha fallback ham qo'llab-quvvatlanadi)
     const { data, error: listUsersError } = await supabaseAdmin.auth.admin.listUsers({
       page: 1,
       perPage: 1000,
     });
 
     if (listUsersError) {
-      console.error('[Bot] Supabase auth.admin.listUsers error:', listUsersError);
+      console.error('Supabase auth.admin.listUsers error:', listUsersError);
     }
 
     const authUsers = data?.users || [];
@@ -436,20 +419,35 @@ export async function findUserInSupabase(term: string): Promise<UserAccountInfo 
         !!meta.is_pro;
 
       return {
-        id: resolvedId,
-        accountId: userRow.account_id,
-        email: userRow.email || matchedAuth?.email || '',
-        fullName: userRow.full_name || meta.full_name || 'Foydalanuvchi',
-        isPro,
-        proUntil: userRow.pro_until || meta.pro_expires_at || null,
+        account: {
+          id: resolvedId,
+          accountId: userRow.account_id,
+          email: userRow.email || matchedAuth?.email || '',
+          fullName: userRow.full_name || meta.full_name || 'Foydalanuvchi',
+          isPro,
+          proUntil: userRow.pro_until || meta.pro_expires_at || null,
+        },
+      };
+    }
+
+    if (userQueryError && listUsersError) {
+      return {
+        account: null,
+        errorMessage: `Supabase ulanish xatosi (${userQueryError.code || 'ERR'}): ${userQueryError.message}`,
       };
     }
 
     if (!matchedAuth) {
+      if (userQueryError) {
+        return {
+          account: null,
+          errorMessage: `Supabase qidiruv xatosi (${userQueryError.code || 'ERR'}): ${userQueryError.message}`,
+        };
+      }
       console.warn(
         `[Bot] User not found in public.users (account_id="${sgId}") or auth.users for input "${rawTerm}"`
       );
-      return null;
+      return { account: null };
     }
 
     const metadata = matchedAuth.user_metadata || {};
@@ -469,17 +467,24 @@ export async function findUserInSupabase(term: string): Promise<UserAccountInfo 
     });
 
     return {
-      id: matchedAuth.id,
-      accountId: resolvedAccountId,
-      email: matchedAuth.email || '',
-      fullName: metadata.full_name || 'Foydalanuvchi',
-      isPro,
-      proUntil: metadata.pro_expires_at || null,
+      account: {
+        id: matchedAuth.id,
+        accountId: resolvedAccountId,
+        email: matchedAuth.email || '',
+        fullName: metadata.full_name || 'Foydalanuvchi',
+        isPro,
+        proUntil: metadata.pro_expires_at || null,
+      },
     };
-  } catch (err) {
+  } catch (err: any) {
     console.error('[Bot] findUserInSupabase unexpected error:', err);
-    return null;
+    return { account: null, errorMessage: err?.message || 'Kutilmagan server xatosi' };
   }
+}
+
+export async function findUserInSupabase(term: string): Promise<UserAccountInfo | null> {
+  const res = await findUserWithStatus(term);
+  return res.account;
 }
 
 /**
@@ -883,8 +888,13 @@ export async function handleTelegramUpdate(update: any) {
           return;
         }
 
-        const found = await findUserInSupabase(text);
-        if (!found) {
+        const { account: found, errorMessage } = await findUserWithStatus(text);
+        if (errorMessage) {
+          await sendMessage(
+            chatId,
+            `⚠️ <b>Texnik xatolik (Supabase):</b>\n<code>${errorMessage}</code>\n\nIltimos, administratorga (@A_Husanboyev) murojaat qiling.`
+          );
+        } else if (!found) {
           await sendMessage(chatId, t.notFound(text));
         } else {
           updateSession(chatId, { accountData: found, step: 'CONFIRM_ACCOUNT' });

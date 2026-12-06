@@ -264,10 +264,10 @@ async function upsertPublicUserRow(payload) {
 
 async function findUserInSupabase(term) {
   try {
-    const rawTerm = term.trim();
+    const rawTerm = term.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
     if (!rawTerm) return null;
 
-    const normalizedId = rawTerm.toUpperCase();
+    const normalizedId = rawTerm.replace(/\s+/g, '').toUpperCase();
     const rawCode = normalizedId.replace(/^SG-/, '');
     const sgId = `SG-${rawCode}`;
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawTerm);
@@ -277,15 +277,7 @@ async function findUserInSupabase(term) {
       : await supabaseAdmin.from('users').select('*').ilike('account_id', sgId).maybeSingle();
 
     if (userQueryError) {
-      console.error('[Bot] Supabase query error on table "public.users" (column "account_id"):', {
-        table: 'public.users',
-        column: isUuid ? 'user_id' : 'account_id',
-        queriedValue: isUuid ? rawTerm.toLowerCase() : sgId,
-        code: userQueryError.code,
-        message: userQueryError.message,
-        details: userQueryError.details,
-        hint: userQueryError.hint,
-      });
+      console.error('Supabase lookup error:', userQueryError);
     }
 
     const { data, error: listUsersError } = await supabaseAdmin.auth.admin.listUsers({
