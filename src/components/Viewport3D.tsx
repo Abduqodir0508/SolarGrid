@@ -122,46 +122,80 @@ function buildRoofAndBrackets3D(
   const roofWM = targetRoof.width / 100;
   const roofHM = targetRoof.height / 100;
   const roofThicknessM = 0.16;
-  const eaveHeightM = 3.0; // Tomning eng pastki cheti yerdan kamida 3.0 m balandlikda
+  const eaveHeightM = 3.0; // Tomning eng pastki cheti yerdan 3.0 m balandlikda
+  const overhangSlopeM = 0.38; // 38 sm tom karnizi (har tomonga chiqib turadi)
 
-  const pitchDeg = Math.max(0, Math.min(75, targetRoof.pitch || 0));
+  const pitchDeg = Math.max(0, Math.min(60, targetRoof.pitch || 0));
   const pitchRad = THREE.MathUtils.degToRad(pitchDeg);
   const isFlatRoof = pitchDeg <= 5;
 
   const roofGroup = new THREE.Group();
 
-  // 1. BINO KORPUSI (3D devorlar, poydevor va tom osti frontoni)
-  const wallW = Math.max(1.2, roofWM - 0.5); // 25 sm tom karnizi
-  const projectedRoofD = Math.max(1.2, roofHM * Math.cos(pitchRad));
-  const wallD = Math.max(1.2, projectedRoofD - 0.5);
+  // 1. UY KORPUSI VA TOM BITTA LOKAL KOORDINATA O'QIDA (+Z = Janub/Past, -Z = Shimol/Baland)
+  const wallW = Math.max(1.4, roofWM - overhangSlopeM * 2);
+  const wallD = Math.max(1.4, (roofHM - overhangSlopeM * 2) * Math.cos(pitchRad));
+  const frontWallTopY = Math.max(
+    2.2,
+    eaveHeightM + overhangSlopeM * Math.sin(pitchRad) - roofThicknessM / (2 * Math.cos(pitchRad))
+  );
+  const plinthH = 0.36;
 
-  const wallMat = new THREE.MeshStandardMaterial({
-    color: isActive ? '#F8FAFC' : '#E2E8F0',
-    roughness: 0.85,
-    metalness: 0.05,
+  // Materiallar
+  const stuccoMat = new THREE.MeshStandardMaterial({
+    color: isActive ? '#FAF6EE' : '#EAE4DA',
+    roughness: 0.88,
+    metalness: 0.02,
   });
-  const wallEdgeMat = new THREE.LineBasicMaterial({ color: '#CBD5E1' });
+  const plinthMat = new THREE.MeshStandardMaterial({
+    color: '#334155',
+    roughness: 0.85,
+    metalness: 0.1,
+  });
+  const wallEdgeMat = new THREE.LineBasicMaterial({
+    color: '#CBD5E1',
+    transparent: true,
+    opacity: 0.45,
+  });
+  const windowFrameMat = new THREE.MeshStandardMaterial({
+    color: '#1E293B',
+    roughness: 0.35,
+    metalness: 0.75,
+  });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: '#1E3A5F',
+    roughness: 0.08,
+    metalness: 0.82,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    reflectivity: 0.95,
+  });
+  const doorMat = new THREE.MeshStandardMaterial({
+    color: '#273244',
+    roughness: 0.5,
+    metalness: 0.35,
+  });
 
-  // Poydevor plitasi (y = 0 da)
-  const plinthGeom = new THREE.BoxGeometry(wallW + 0.3, 0.14, wallD + 0.3);
-  const plinthMat = new THREE.MeshStandardMaterial({ color: '#CBD5E1', roughness: 0.9 });
+  // A) To'q kulrang poydevor (tsokol)
+  const plinthGeom = new THREE.BoxGeometry(wallW + 0.12, plinthH, wallD + 0.12);
   const plinthMesh = new THREE.Mesh(plinthGeom, plinthMat);
-  plinthMesh.position.set(0, 0.07, 0);
+  plinthMesh.position.set(0, plinthH / 2, 0);
   plinthMesh.receiveShadow = true;
   plinthMesh.castShadow = true;
   roofGroup.add(plinthMesh);
 
-  // Asosiy devorlar korpusi (y = 0 dan eaveHeightM gacha)
-  const wallGeom = new THREE.BoxGeometry(wallW, eaveHeightM, wallD);
-  const wallMesh = new THREE.Mesh(wallGeom, wallMat);
-  wallMesh.position.set(0, eaveHeightM / 2, 0);
+  // B) Asosiy suvoqli devorlar korpusi (y = plinthH dan frontWallTopY gacha)
+  const mainWallH = Math.max(1.8, frontWallTopY - plinthH);
+  const wallGeom = new THREE.BoxGeometry(wallW, mainWallH, wallD);
+  const wallMesh = new THREE.Mesh(wallGeom, stuccoMat);
+  wallMesh.position.set(0, plinthH + mainWallH / 2, 0);
   wallMesh.castShadow = true;
   wallMesh.receiveShadow = true;
   wallMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(wallGeom), wallEdgeMat));
   roofGroup.add(wallMesh);
 
-  // Qiya tom ostidagi uchburchak fronton (devor va tom orasini yopish uchun)
-  if (pitchDeg > 1) {
+  // C) Qiya tom ostidagi uchburchak fronton (height = wallD * tan(pitchRad))
+  // +Z (old/past) = 0, -Z (orqa/baland) = riseH — tom qiyaligi bilan 100% mos!
+  if (pitchDeg > 0.5) {
     const riseH = wallD * Math.tan(pitchRad);
     const gableShape = new THREE.Shape();
     gableShape.moveTo(-wallD / 2, 0);
@@ -174,31 +208,129 @@ function buildRoofAndBrackets3D(
       bevelEnabled: false,
     });
     gableGeom.translate(0, 0, -wallW / 2);
-    const gableMesh = new THREE.Mesh(gableGeom, wallMat);
+    const gableMesh = new THREE.Mesh(gableGeom, stuccoMat);
     gableMesh.rotation.y = -Math.PI / 2;
-    gableMesh.position.set(0, eaveHeightM - 0.04, 0);
+    gableMesh.position.set(0, frontWallTopY - 0.01, 0);
     gableMesh.castShadow = true;
     gableMesh.receiveShadow = true;
     roofGroup.add(gableMesh);
   }
 
-  // 2. TOM PLITASI (eng pastki cheti y = eaveHeightM da bo'ladi)
+  // D) Zamonaviy Deraza va Eshik yordamchisi
+  const createWindow = (w: number, h: number): THREE.Group => {
+    const g = new THREE.Group();
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.08), windowFrameMat);
+    frame.castShadow = true;
+    g.add(frame);
+
+    const pane = new THREE.Mesh(new THREE.BoxGeometry(w - 0.1, h - 0.1, 0.095), glassMat);
+    g.add(pane);
+
+    // Markaziy vertikal profil
+    const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.04, h - 0.08, 0.105), windowFrameMat);
+    g.add(mullion);
+    return g;
+  };
+
+  // Old devor (+Z): Kirish eshigi va derazalar
+  if (wallW >= 2.2 && mainWallH >= 2.0) {
+    const doorW = Math.min(1.05, wallW * 0.22);
+    const doorH = Math.min(2.1, mainWallH - 0.25);
+    const doorGroup = new THREE.Group();
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.08, doorH + 0.04, 0.09), windowFrameMat);
+    doorGroup.add(doorFrame);
+    const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.105), doorMat);
+    doorGroup.add(doorPanel);
+    const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(doorW * 0.28, doorH * 0.65, 0.115), glassMat);
+    doorGlass.position.set(doorW * 0.18, 0.08, 0);
+    doorGroup.add(doorGlass);
+
+    const doorX = wallW >= 4.5 ? -wallW * 0.26 : 0;
+    doorGroup.position.set(doorX, plinthH + doorH / 2, wallD / 2);
+    roofGroup.add(doorGroup);
+
+    // Old devor derazalari
+    const winW = Math.min(1.5, wallW * 0.24);
+    const winH = Math.min(1.25, mainWallH * 0.5);
+    const winY = plinthH + mainWallH * 0.56;
+    if (wallW >= 4.5) {
+      const w1 = createWindow(winW, winH);
+      w1.position.set(wallW * 0.06, winY, wallD / 2);
+      roofGroup.add(w1);
+
+      const w2 = createWindow(winW, winH);
+      w2.position.set(wallW * 0.32, winY, wallD / 2);
+      roofGroup.add(w2);
+    }
+  }
+
+  // Yon devorlar (±X) va orqa devor (-Z) derazalari
+  if (wallD >= 2.8 && mainWallH >= 1.8) {
+    const sideWinW = Math.min(1.4, wallD * 0.28);
+    const sideWinH = Math.min(1.15, mainWallH * 0.48);
+    const sideWinY = plinthH + mainWallH * 0.56;
+
+    const leftWin = createWindow(sideWinW, sideWinH);
+    leftWin.rotation.y = Math.PI / 2;
+    leftWin.position.set(-wallW / 2, sideWinY, 0);
+    roofGroup.add(leftWin);
+
+    const rightWin = createWindow(sideWinW, sideWinH);
+    rightWin.rotation.y = Math.PI / 2;
+    rightWin.position.set(wallW / 2, sideWinY, 0);
+    roofGroup.add(rightWin);
+  }
+
+  if (wallW >= 3.0 && mainWallH >= 1.8) {
+    const backWin = createWindow(Math.min(1.6, wallW * 0.28), Math.min(1.15, mainWallH * 0.48));
+    backWin.position.set(0, plinthH + mainWallH * 0.56, -wallD / 2);
+    roofGroup.add(backWin);
+  }
+
+  // 2. TOM PLITASI VA METALL-CHEREPITSA QOPLAMASI (+pitchRad: +Z past/tarnov, -Z baland/tizma)
   const roofGeom = new THREE.BoxGeometry(roofWM, roofThicknessM, roofHM);
   const roofMat = new THREE.MeshStandardMaterial({
-    color: isActive ? '#FFFFFF' : '#E2E8F0',
-    roughness: 0.65,
-    metalness: 0.1,
+    color: isActive ? '#263142' : '#334155',
+    roughness: 0.48,
+    metalness: 0.35,
   });
   const roofMesh = new THREE.Mesh(roofGeom, roofMat);
   roofMesh.receiveShadow = true;
   roofMesh.castShadow = true;
 
+  // Tom cheti karniz qoplamasi (fascia)
+  const fasciaMat = new THREE.MeshStandardMaterial({
+    color: '#0F172A',
+    roughness: 0.55,
+    metalness: 0.4,
+  });
+  const fasciaGeom = new THREE.BoxGeometry(roofWM + 0.04, roofThicknessM * 0.92, roofHM + 0.04);
+  const fasciaMesh = new THREE.Mesh(fasciaGeom, fasciaMat);
+  fasciaMesh.position.y = -0.01;
+  roofMesh.add(fasciaMesh);
+
+  // Profnastil / cherepitsa chiziqlari (realistik tekstura effekti)
+  const ribCount = Math.max(4, Math.floor(roofWM / 0.55));
+  const ribGeom = new THREE.BoxGeometry(0.03, 0.025, roofHM * 0.99);
+  const ribMat = new THREE.MeshStandardMaterial({
+    color: '#1E293B',
+    roughness: 0.4,
+    metalness: 0.5,
+  });
+  for (let i = 1; i < ribCount; i++) {
+    const rx = -roofWM / 2 + (roofWM * i) / ribCount;
+    const rib = new THREE.Mesh(ribGeom, ribMat);
+    rib.position.set(rx, roofThicknessM / 2 + 0.008, 0);
+    rib.receiveShadow = true;
+    roofMesh.add(rib);
+  }
+
   const tiltedGroup = new THREE.Group();
   tiltedGroup.position.y = eaveHeightM + (roofHM / 2) * Math.sin(pitchRad);
-  tiltedGroup.rotation.x = -pitchRad;
+  tiltedGroup.rotation.x = pitchRad; // +pitchRad: +Z past (eave), -Z baland (ridge)
   tiltedGroup.add(roofMesh);
 
-  // Faol tom hoshiyasi (aktivligini ko'rsatish)
+  // Faol tom hoshiyasi (ingichka sariq chiziq)
   if (isActive) {
     const edgeGeom = new THREE.EdgesGeometry(roofGeom);
     const edgeMat = new THREE.LineBasicMaterial({ color: '#F59E0B', linewidth: 2 });
@@ -206,7 +338,7 @@ function buildRoofAndBrackets3D(
     roofMesh.add(edgeMesh);
   }
 
-  // Materiallar
+  // Materiallar (Panellar)
   const panelSurfaceMat = new THREE.MeshPhysicalMaterial({
     map: texture || undefined,
     color: 0xffffff,
@@ -256,7 +388,7 @@ function buildRoofAndBrackets3D(
 
     const posX = clampedX / 100 + pWM / 2 - roofWM / 2;
     const posZ = clampedY / 100 + pHM / 2 - roofHM / 2;
-    const baseElevation = roofThicknessM / 2;
+    const baseElevation = roofThicknessM / 2 + 0.02;
 
     const mountAssembly = new THREE.Group();
     mountAssembly.position.set(posX, baseElevation, posZ);
@@ -264,7 +396,7 @@ function buildRoofAndBrackets3D(
     const panelTiltedGroup = new THREE.Group();
 
     if (isFlatRoof) {
-      // TEKIS TOM: Uchburchak kronshteyn tirgaklar (15°-35°)
+      // TEKIS TOM: Uchburchak kronshteyn tirgaklar (15°-35°, +Z tomonga qiya)
       const frontLegH = 0.06;
       const rearLegH = frontLegH + pHM * Math.sin(tiltRad);
       const legThick = 0.03;
@@ -295,26 +427,25 @@ function buildRoofAndBrackets3D(
       const diagLen = Math.sqrt(Math.pow(pHM, 2) + Math.pow(rearLegH - frontLegH, 2));
       const diagGeom = new THREE.BoxGeometry(0.025, diagLen, 0.025);
       const diagLeft = new THREE.Mesh(diagGeom, bracketMat);
-      diagLeft.rotation.x = Math.PI / 2 + tiltRad;
+      diagLeft.rotation.x = Math.PI / 2 - tiltRad;
       diagLeft.position.set(-pWM / 2 + 0.06, (frontLegH + rearLegH) / 2, 0);
       diagLeft.castShadow = true;
       mountAssembly.add(diagLeft);
 
       const diagRight = new THREE.Mesh(diagGeom, bracketMat);
-      diagRight.rotation.x = Math.PI / 2 + tiltRad;
+      diagRight.rotation.x = Math.PI / 2 - tiltRad;
       diagRight.position.set(pWM / 2 - 0.06, (frontLegH + rearLegH) / 2, 0);
       diagRight.castShadow = true;
       mountAssembly.add(diagRight);
 
       panelTiltedGroup.position.set(0, (frontLegH + rearLegH) / 2, 0);
-      panelTiltedGroup.rotation.x = -tiltRad;
+      panelTiltedGroup.rotation.x = tiltRad; // +tiltRad: +Z tomonga qiya
     } else {
       // QIYA TOM: Past profilli alyuminiy reyka ustida tomga PARALLEL (0° qo'shimcha qiyalik)
-      const railStandH = 0.06; // 6 sm past profilli reyka balandligi
+      const railStandH = 0.06;
       panelTiltedGroup.position.set(0, railStandH + pThickM / 2, 0);
       panelTiltedGroup.rotation.x = 0;
 
-      // Tomga mahkamlanadigan 4 ta kichik L-kronshteyn tayanch
       const footGeom = new THREE.BoxGeometry(0.035, railStandH, 0.04);
       const offsets: Array<[number, number]> = [
         [-pWM / 2 + 0.08, -pHM / 4],
@@ -400,8 +531,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const height = container.clientHeight;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#EFECE6');
-    scene.fog = new THREE.FogExp2('#EFECE6', 0.012);
+    scene.background = new THREE.Color('#DCE8F2');
+    scene.fog = new THREE.FogExp2('#DCE8F2', 0.008);
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
@@ -455,20 +586,29 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     scene.add(sunMesh);
     sunMeshRef.current = sunMesh;
 
-    // Yer sathi
-    const groundGeom = new THREE.PlaneGeometry(160, 160);
+    // Yer sathi (tabiiy yashil maysazor / hovli maydonchasi va ingichka o'lchov setkasi)
+    const groundGeom = new THREE.PlaneGeometry(180, 180);
     const groundMat = new THREE.MeshStandardMaterial({
-      color: '#E5E1D8',
-      roughness: 0.85,
-      metalness: 0.08,
+      color: '#88A677',
+      roughness: 0.94,
+      metalness: 0.02,
     });
     const ground = new THREE.Mesh(groundGeom, groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
 
-    const gridHelper = new THREE.GridHelper(100, 100, '#CBD5E1', '#E2E8F0');
-    gridHelper.position.y = 0.01;
+    const gridHelper = new THREE.GridHelper(100, 100, '#64748B', '#94A3B8');
+    gridHelper.position.y = 0.015;
+    if (Array.isArray(gridHelper.material)) {
+      gridHelper.material.forEach((m) => {
+        m.transparent = true;
+        m.opacity = 0.18;
+      });
+    } else {
+      gridHelper.material.transparent = true;
+      gridHelper.material.opacity = 0.18;
+    }
     scene.add(gridHelper);
 
     // Asosiy tomlar guruhi
