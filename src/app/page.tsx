@@ -37,6 +37,7 @@ import {
   ensureUserProfile,
 } from '@/lib/supabase';
 import { calculateMultiRoofMetrics } from '@/utils/solarCalc';
+import { getSeasonFromDate, UZ_CITIES, fetchOpenMeteoWeather } from '@/utils/weatherService';
 import { sanitizeText } from '@/utils/sanitize';
 import { calculateNextPanelPlacement, validatePanelPlacement } from '@/utils/geometry';
 import { AlertTriangle, Plus, Layers, Sliders, Check, Pencil, X } from 'lucide-react';
@@ -97,12 +98,26 @@ export default function SolarGridApp() {
 
   const [customPanels, setCustomPanels] = useState<SolarPanelSpec[]>([]);
 
-  // 3. Ko'rinish va Simulyatsiya
+  // 3. Ko'rinish va Simulyatsiya (joriy oy bo'yicha default fasl, mountda yangilanadi)
   const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
   const [simulation, setSimulation] = useState<SimulationState>({
     time: 13.0,
-    season: 'summer',
+    season: 'winter',
   });
+
+  useEffect(() => {
+    const currentSeason = getSeasonFromDate(new Date());
+    const defCity = UZ_CITIES[0];
+    fetchOpenMeteoWeather(defCity.latitude, defCity.longitude, defCity.name, false).then(
+      (weather) => {
+        setSimulation((prev) => ({
+          ...prev,
+          season: currentSeason,
+          weather,
+        }));
+      }
+    );
+  }, []);
 
   const [selectedPanelId, setSelectedPanelId] = useState<string | null>(null);
 
@@ -612,7 +627,8 @@ export default function SolarGridApp() {
   const multiRoofSummary = calculateMultiRoofMetrics(
     roofsList,
     currentProject.panels,
-    currentProject.financialSettings
+    currentProject.financialSettings,
+    simulation.weather
   );
   const metrics = multiRoofSummary.combined;
 
@@ -941,6 +957,7 @@ export default function SolarGridApp() {
         onClose={() => setIsEstimateOpen(false)}
         project={currentProject}
         onUpdateClientInfo={handleUpdateClientInfo}
+        weather={simulation.weather}
       />
 
     </div>

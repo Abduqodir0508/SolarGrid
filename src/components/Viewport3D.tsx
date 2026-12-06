@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Roof, PlacedPanel, SimulationState } from '@/types/solar';
 import { calculateSunPosition } from '@/utils/solarCalc';
+import { calculateEffectiveLightIntensity } from '@/utils/weatherService';
 import { SunShadowControls } from './SunShadowControls';
 
 interface Viewport3DProps {
@@ -386,6 +387,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const controlsRef = useRef<OrbitControls | null>(null);
 
   const sunLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
   const sunMeshRef = useRef<THREE.Mesh | null>(null);
   const rootGroupRef = useRef<THREE.Group | null>(null);
   const panelTextureRef = useRef<THREE.CanvasTexture | null>(null);
@@ -429,6 +431,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     // Yorug'lik
     const hemiLight = new THREE.HemisphereLight('#FFFFFF', '#CBD5E1', 0.65);
     scene.add(hemiLight);
+    hemiLightRef.current = hemiLight;
 
     const sunLight = new THREE.DirectionalLight('#FFF9EB', 2.2);
     sunLight.castShadow = true;
@@ -506,11 +509,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     };
   }, []);
 
-  // 2. Quyosh pozitsiyasini yangilash
+  // 2. Quyosh pozitsiyasini va ob-havo yorug'ligini yangilash
   useEffect(() => {
     if (!sunLightRef.current || !sunMeshRef.current) return;
 
     const sun = calculateSunPosition(simulation.time, simulation.season);
+    const effectiveIntensity = calculateEffectiveLightIntensity(sun.intensity, simulation.weather);
+    const cloudCover = simulation.weather?.cloudCover ?? 0;
     const sunDistance = 42;
 
     const altitudeRad = THREE.MathUtils.degToRad(sun.altitudeDeg);
@@ -522,11 +527,20 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const z = Math.cos(azimuthRad) * horizontalDist;
 
     sunLightRef.current.position.set(x, y, z);
-    sunLightRef.current.intensity = sun.altitudeDeg > 0 ? 2.2 * sun.intensity : 0.05;
+    // Bulutli havoda quyosh nuri va soyalar yumshaydi
+    sunLightRef.current.intensity = sun.altitudeDeg > 0 ? 2.2 * effectiveIntensity : 0.05;
+
+    if (hemiLightRef.current) {
+      hemiLightRef.current.intensity = sun.altitudeDeg > 0 ? 0.65 + (cloudCover / 100) * 0.35 : 0.25;
+    }
 
     sunMeshRef.current.position.set(x, y, z);
     sunMeshRef.current.visible = sun.altitudeDeg > 0;
-  }, [simulation.time, simulation.season]);
+    if (sunMeshRef.current.material instanceof THREE.MeshBasicMaterial) {
+      sunMeshRef.current.material.opacity = Math.max(0.25, 1 - (cloudCover / 100) * 0.65);
+      sunMeshRef.current.material.transparent = true;
+    }
+  }, [simulation.time, simulation.season, simulation.weather]);
 
   // 3. Tomlar va Panellarni 3D da qayta qurish (Multi-Roof va Kronshteyn tirgaklar)
   useEffect(() => {

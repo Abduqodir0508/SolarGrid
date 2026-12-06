@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useMemo } from 'react';
 import confetti from 'canvas-confetti';
-import { ProjectData } from '@/types/solar';
+import { ProjectData, WeatherData } from '@/types/solar';
 import { calculateMultiRoofMetrics } from '@/utils/solarCalc';
 import {
   Printer,
@@ -25,6 +25,7 @@ interface EstimateModalProps {
   onClose: () => void;
   project: ProjectData;
   onUpdateClientInfo: (name: string, phone: string) => void;
+  weather?: WeatherData | null;
 }
 
 function formatUzs(amount: number): string {
@@ -47,6 +48,7 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
   isOpen,
   onClose,
   project,
+  weather,
 }) => {
   const [electricityPrice, setElectricityPrice] = useState<number>(
     project.financialSettings?.electricityPricePerKwh || 900
@@ -91,8 +93,8 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
   );
 
   const multiSummary = useMemo(
-    () => calculateMultiRoofMetrics(roofsList, project.panels, effectiveFinancial),
-    [roofsList, project.panels, effectiveFinancial]
+    () => calculateMultiRoofMetrics(roofsList, project.panels, effectiveFinancial, weather),
+    [roofsList, project.panels, effectiveFinancial, weather]
   );
   const metrics = multiSummary.combined;
 

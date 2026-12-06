@@ -1,4 +1,5 @@
-import { Roof, PlacedPanel, FinancialSettings, CalculationResult } from '@/types/solar';
+import { Roof, PlacedPanel, FinancialSettings, CalculationResult, WeatherData } from '@/types/solar';
+import { calculateTemperatureFactor } from './weatherService';
 
 /**
  * Tom qiyaligi, azimuti va kronshteyn qiyaligiga qarab quyosh samaradorlik foizini hisoblash
@@ -66,10 +67,11 @@ export function calculateSunPosition(
 export function calculateProjectMetrics(
   roof: Roof,
   panels: PlacedPanel[],
-  financial: FinancialSettings
+  financial: FinancialSettings,
+  weather?: WeatherData | null
 ): CalculationResult {
   const totalPanels = panels.length;
-  
+
   // Jami quvvat (Vt va kVt)
   const totalWatt = panels.reduce((sum, p) => sum + (p.power || 0), 0);
   const totalCapacityKw = Math.round((totalWatt / 1000) * 100) / 100;
@@ -89,8 +91,14 @@ export function calculateProjectMetrics(
   const efficiencyScore = calculateEfficiencyScore(roof.pitch, roof.azimuth, roof.tiltAngle);
   const efficiencyRatio = efficiencyScore / 100;
 
+  // Harorat koeffitsiyenti (-0.35%/°C, 25°C ga nisbatan) va real bulutlilik ta'siri
+  const tempFactor = calculateTemperatureFactor(weather?.temperatureC);
+  const cloudModFactor = weather
+    ? 1 - (Math.max(0, Math.min(100, weather.cloudCover)) / 100) * 0.18
+    : 1.0;
+
   // Tizim samaradorligi (inverter va simlardagi yo'qotishlar ~15%)
-  const systemPerformanceRatio = 0.85;
+  const systemPerformanceRatio = 0.85 * tempFactor * cloudModFactor;
 
   // Kunlik ishlab chiqarish (kVt·soat)
   const dailyProductionKwh = Math.round(
@@ -152,13 +160,15 @@ export interface MultiRoofSummary {
 export function calculateMultiRoofMetrics(
   roofs: Roof[],
   allPanels: PlacedPanel[],
-  financial: FinancialSettings
+  financial: FinancialSettings,
+  weather?: WeatherData | null
 ): MultiRoofSummary {
   if (!roofs || roofs.length === 0) {
     const emptyMetrics = calculateProjectMetrics(
       { id: 'default', name: 'Tom', width: 1200, height: 800, pitch: 30, azimuth: 180, tiltAngle: 30 },
       [],
-      financial
+      financial,
+      weather
     );
     return { combined: emptyMetrics, byRoof: [] };
   }
@@ -170,7 +180,7 @@ export function calculateMultiRoofMetrics(
       return idx === 0;
     });
 
-    const metrics = calculateProjectMetrics(roof, panelsForRoof, financial);
+    const metrics = calculateProjectMetrics(roof, panelsForRoof, financial, weather);
     return {
       roof,
       panels: panelsForRoof,

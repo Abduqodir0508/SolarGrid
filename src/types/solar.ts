@@ -40,9 +40,25 @@ export interface PlacedPanel {
   collisionWith?: string[];
 }
 
+export interface WeatherData {
+  cityName: string;
+  latitude: number;
+  longitude: number;
+  temperatureC: number;
+  cloudCover: number;        // 0 - 100 %
+  isDay: boolean;
+  shortwaveRadiation: number; // W/m²
+  weatherCode: number;
+  conditionLabel: string;
+  conditionIcon: string;
+  fetchedAt: number;
+  isFallback?: boolean;
+}
+
 export interface SimulationState {
   time: number;        // 6.0 dan 20.0 gacha (masalan 12.5 = 12:30)
   season: 'summer' | 'winter' | 'equinox';
+  weather?: WeatherData | null;
 }
 
 export interface FinancialSettings {
