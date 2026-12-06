@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useMemo } from 'react';
 import confetti from 'canvas-confetti';
-import { ProjectData, WeatherData } from '@/types/solar';
+import { ProjectData, WeatherData, SolarSystemType } from '@/types/solar';
 import { calculateMultiRoofMetrics } from '@/utils/solarCalc';
 import { DEFAULT_ESS_EQUIPMENT } from '@/constants/solarPanels';
 import {
@@ -27,6 +27,7 @@ interface EstimateModalProps {
   project: ProjectData;
   onUpdateClientInfo: (name: string, phone: string) => void;
   weather?: WeatherData | null;
+  onSystemTypeChange?: (type: SolarSystemType) => void;
 }
 
 function formatUzs(amount: number): string {
@@ -50,6 +51,7 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
   onClose,
   project,
   weather,
+  onSystemTypeChange,
 }) => {
   const [electricityPrice, setElectricityPrice] = useState<number>(
     project.financialSettings?.electricityPricePerKwh || 900
@@ -58,15 +60,34 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
     (project.financialSettings?.systemCostPerWatt || 7200) * 1000
   );
   const [selfConsumptionPct, setSelfConsumptionPct] = useState<number>(40);
-
-  const selectedBattery = useMemo(
-    () => DEFAULT_ESS_EQUIPMENT.find((e) => e.id === project.essConfig?.batteryId) || null,
-    [project.essConfig?.batteryId]
+  const [systemType, setSystemType] = useState<SolarSystemType>(
+    project.systemType || (project.essConfig?.batteryId ? 'hybrid' : 'on_grid')
   );
+
+  useEffect(() => {
+    if (project.systemType) {
+      setSystemType(project.systemType);
+    }
+  }, [project.id, project.systemType]);
+
+  const selectedBattery = useMemo(() => {
+    if (systemType === 'on_grid') return null;
+    return (
+      DEFAULT_ESS_EQUIPMENT.find((e) => e.id === project.essConfig?.batteryId) ||
+      DEFAULT_ESS_EQUIPMENT.find((e) => e.type === 'battery') ||
+      null
+    );
+  }, [project.essConfig?.batteryId, systemType]);
+
   const selectedInverter = useMemo(
     () => DEFAULT_ESS_EQUIPMENT.find((e) => e.id === project.essConfig?.inverterId) || null,
     [project.essConfig?.inverterId]
   );
+
+  const handleSelectSystemType = (nextType: SolarSystemType) => {
+    setSystemType(nextType);
+    if (onSystemTypeChange) onSystemTypeChange(nextType);
+  };
 
   // Loyiha o'zgarganda boshlang'ich tariflarni sinxronlash
   useEffect(() => {
@@ -160,10 +181,16 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
       {
         name: selectedInverter
           ? `${selectedInverter.brand} ${selectedInverter.model}`
-          : `Tarmoq / Gibrid Invertor (${inverterKw} kVt)`,
+          : systemType === 'off_grid'
+            ? `Off-Grid Avtonom Invertor (${inverterKw} kVt)`
+            : systemType === 'hybrid'
+              ? `Gibrid Invertor (${inverterKw} kVt)`
+              : `On-Grid Tarmoq Invertori (${inverterKw} kVt)`,
         spec: selectedInverter
           ? selectedInverter.description
-          : '3-fazali MPPT nazoratchi, Wi-Fi monitoring bilan',
+          : systemType === 'on_grid'
+            ? 'Tarmoqqa ulangan MPPT invertor (batareyasiz)'
+            : '3-fazali MPPT nazoratchi, batareya va Wi-Fi monitoring bilan',
         qty: '1 dona',
         unitPrice: selectedInverter ? selectedInverter.priceUzs : inverterTotal,
         totalPrice: selectedInverter ? selectedInverter.priceUzs : inverterTotal,
@@ -218,12 +245,14 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
     project.panels,
     selectedBattery,
     selectedInverter,
+    systemType,
   ]);
 
-  // ROI, Payback va 25 yillik Sof Foyda (0.5%/yil degradatsiya bilan) + O'z iste'moli vs Tarmoqqa sotish
+  // ROI, Payback va 25 yillik Sof Foyda (0.5%/yil degradatsiya bilan) + Tizim turi bo'yicha daromad
   const financialForecast = useMemo(() => {
     const capex = bomData.capex || metrics.totalEstimatedCostUzs;
-    const selfRatio = Math.max(0, Math.min(100, selfConsumptionPct)) / 100;
+    const isOffGrid = systemType === 'off_grid';
+    const selfRatio = isOffGrid ? 1 : Math.max(0, Math.min(100, selfConsumptionPct)) / 100;
     const exportRatio = 1 - selfRatio;
 
     const monthlySelfKwh = metrics.monthlyProductionKwh * selfRatio;
@@ -231,8 +260,8 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
     const monthlySelfSavingsUzs = Math.round(
       monthlySelfKwh * effectiveFinancial.electricityPricePerKwh
     );
-    // Davlat tarmog'iga ("Quyoshli xonadon") sotish tarifi: 1 000 so'm/kVt·s
-    const monthlyExportIncomeUzs = Math.round(monthlyExportKwh * 1000);
+    // Off-Grid tarmoqqa ulanmaydi -> sotuv 0 so'm; On-Grid va Gibrid -> 1 000 so'm/kVt·s
+    const monthlyExportIncomeUzs = isOffGrid ? 0 : Math.round(monthlyExportKwh * 1000);
     const totalMonthlyBenefitUzs = monthlySelfSavingsUzs + monthlyExportIncomeUzs;
     const annualSavings = totalMonthlyBenefitUzs * 12;
 
@@ -290,6 +319,7 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
     metrics.annualProductionKwh,
     effectiveFinancial.electricityPricePerKwh,
     selfConsumptionPct,
+    systemType,
   ]);
 
   if (!isOpen) return null;
@@ -375,9 +405,36 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
           </div>
         </div>
 
-        {/* TARIF VA NARXLARNI SOZLASH PANELI (Print paytida yashirin) */}
-        <div className="mb-6 bg-amber-50/70 border border-amber-200 rounded-2xl p-4 print:hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        {/* TARIF, STANSIYA TURI VA NARXLARNI SOZLASH PANELI (Print paytida yashirin) */}
+        <div className="mb-6 bg-amber-50/70 border border-amber-200 rounded-2xl p-4 print:hidden space-y-3">
+          {/* Stansiya turini 1 klik bilan almashtirish */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-amber-200/80">
+            <span className="text-xs font-bold text-navy-950">
+              ⚡ Stansiya turi (Taqqoslash):
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: 'on_grid', label: 'On-Grid (Tarmoqqa)' },
+                { id: 'off_grid', label: 'Off-Grid (Avtonom)' },
+                { id: 'hybrid', label: 'Gibrid (Universal)' },
+              ].map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => handleSelectSystemType(st.id as SolarSystemType)}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition-all ${
+                    systemType === st.id
+                      ? 'bg-navy-900 text-white border-navy-900 shadow-xs'
+                      : 'bg-white text-navy-700 border-amber-200 hover:bg-amber-100'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
               <Coins className="w-4 h-4 text-amber-600" />
               <span>Tarif va narxlarni sozlash (Smeta va ROI real vaqtda yangilanadi)</span>
@@ -729,14 +786,18 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
 
               <div className="bg-emerald-50 p-3 rounded-2xl border border-emerald-200">
                 <span className="text-[10px] font-bold text-emerald-800 uppercase block">
-                  Tarmoqqa Sotish / Pul Ishlash ({100 - selfConsumptionPct}%):
+                  Tarmoqqa Sotish / Pul Ishlash ({systemType === 'off_grid' ? '0%' : `${100 - selfConsumptionPct}%`}):
                 </span>
                 <span className="text-base sm:text-lg font-black text-emerald-700 block mt-0.5">
-                  +{formatUzs(financialForecast.monthlyExportIncomeUzs)}
+                  {systemType === 'off_grid'
+                    ? "0 so'm"
+                    : `+${formatUzs(financialForecast.monthlyExportIncomeUzs)}`}
                   <span className="text-[10px] font-semibold"> /oy</span>
                 </span>
                 <span className="text-[10px] text-emerald-700 block mt-0.5">
-                  &ldquo;Quyoshli xonadon&rdquo; (1 000 so&apos;m/kVt·s)
+                  {systemType === 'off_grid'
+                    ? 'Tarmoqqa ulanmagan (Avtonom)'
+                    : '“Quyoshli xonadon” (1 000 so‘m/kVt·s)'}
                 </span>
               </div>
 
@@ -757,12 +818,19 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
               </div>
             </div>
 
-            {/* Batareya (ESS) zaxirasi va avtonom ishlash vaqti */}
-            {selectedBattery && (
+            {/* Svet o'chganda avtonom ishlash va Batareya (ESS) zaxirasi */}
+            {systemType === 'on_grid' ? (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+                <span className="text-amber-950 font-semibold">
+                  ⚡ <strong>Svet o&apos;chganda avtonom ishlash:</strong> Yo&apos;q (On-Grid tizim xavfsizlik sababli tarmoqqa bog&apos;liq)
+                </span>
+                <span className="text-[11px] font-bold text-amber-800">Batareya xarajati: 0 so&apos;m</span>
+              </div>
+            ) : selectedBattery ? (
               <div className="bg-sky-50 border border-sky-200 rounded-2xl px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <strong className="text-sky-950 block">
-                    🔋 Batareya Zaxirasi (ESS): {selectedBattery.brand} {selectedBattery.model}
+                    🔋 Svet o&apos;chganda zaxira ({selectedBattery.brand} {selectedBattery.model}):
                   </strong>
                   <span className="text-[11px] text-sky-800">
                     Sig&apos;imi: <strong>{selectedBattery.capacityKwh} kWh</strong> · Chiroq o&apos;chganda uyni{' '}
@@ -777,7 +845,7 @@ export const EstimateModal: React.FC<EstimateModalProps> = ({
                   {formatUzs(selectedBattery.priceUzs)}
                 </strong>
               </div>
-            )}
+            ) : null}
 
             {/* "Quyoshli xonadon" benchmark eslatmasi */}
             {effectiveFinancial.electricityPricePerKwh !== 1000 && metrics.annualProductionKwh > 0 && (

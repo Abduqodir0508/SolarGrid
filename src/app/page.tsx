@@ -9,6 +9,7 @@ import {
   SimulationState,
   FinancialSettings,
   SelectedEssConfig,
+  SolarSystemType,
 } from '@/types/solar';
 import { DEFAULT_SOLAR_PANELS, DEFAULT_FINANCIAL_SETTINGS } from '@/constants/solarPanels';
 import {
@@ -650,7 +651,41 @@ export default function SolarGridApp() {
     updateCurrentProject((prev) => ({
       ...prev,
       essConfig: config,
+      systemType:
+        config?.batteryId && (!prev.systemType || prev.systemType === 'on_grid')
+          ? 'hybrid'
+          : prev.systemType || 'on_grid',
     }));
+  };
+
+  // Stansiya turini (On-Grid / Off-Grid / Gibrid) almashtirish
+  const activeSystemType: SolarSystemType =
+    currentProject.systemType || (currentProject.essConfig?.batteryId ? 'hybrid' : 'on_grid');
+
+  const handleSystemTypeChange = (nextType: SolarSystemType) => {
+    updateCurrentProject((prev) => {
+      const curEss = prev.essConfig || {
+        batteryId: null,
+        inverterId: null,
+        wall: 'front' as const,
+        offsetRatio: -0.35,
+      };
+      const nextEss: SelectedEssConfig | null =
+        nextType === 'on_grid'
+          ? curEss.inverterId
+            ? { ...curEss, batteryId: null }
+            : null
+          : {
+              ...curEss,
+              batteryId: curEss.batteryId || 'deye-ess-10',
+              inverterId: curEss.inverterId || 'deye-inv-10',
+            };
+      return {
+        ...prev,
+        systemType: nextType,
+        essConfig: nextEss,
+      };
+    });
   };
 
   // Umumiy hisob-kitob (Barcha tomlar bo'yicha jamlangan)
@@ -854,6 +889,41 @@ export default function SolarGridApp() {
             <Sliders className="w-3 h-3" />
             <span>Sozlash</span>
           </button>
+
+          {/* Stansiya turi: On-Grid / Off-Grid / Gibrid */}
+          <div className="flex items-center bg-cream-100 dark:bg-navy-800 p-0.5 rounded-lg border border-cream-300 dark:border-navy-700 ml-1">
+            {[
+              {
+                id: 'on_grid',
+                label: 'On-Grid',
+                tip: 'Tarmoqqa ulangan: batareyasiz, arzon, svet o‘chsa o‘chadi, ortiqchasini sotish mumkin',
+              },
+              {
+                id: 'off_grid',
+                label: 'Off-Grid',
+                tip: 'Avtonom: tarmoqqa ulanmaydi, batareya majburiy, svet o‘chsa ham ishlaydi',
+              },
+              {
+                id: 'hybrid',
+                label: 'Gibrid',
+                tip: 'Universal: quyosh + tarmoq + batareya, ham zaxira ham sotuv',
+              },
+            ].map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                title={st.tip}
+                onClick={() => handleSystemTypeChange(st.id as SolarSystemType)}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all ${
+                  activeSystemType === st.id
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-navy-700 dark:text-cream-300 hover:bg-cream-200 dark:hover:bg-navy-700'
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
           {viewMode === '2d' && roofsList.length > 1 && (
             <button
               type="button"
@@ -897,6 +967,7 @@ export default function SolarGridApp() {
             panels={currentProject.panels}
             simulation={simulation}
             onSimulationChange={setSimulation}
+            systemType={activeSystemType}
             essConfig={currentProject.essConfig}
             onRoofPositionChange={handleUpdateRoofPosition}
           />
@@ -1015,6 +1086,7 @@ export default function SolarGridApp() {
         project={currentProject}
         onUpdateClientInfo={handleUpdateClientInfo}
         weather={simulation.weather}
+        onSystemTypeChange={handleSystemTypeChange}
       />
 
     </div>

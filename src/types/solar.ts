@@ -132,6 +132,8 @@ export interface AutoLayoutConfig {
   tiltAngle?: number;     // Panellarning kronshteyn qiyalik burchagi (20° - 35°)
 }
 
+export type SolarSystemType = 'on_grid' | 'off_grid' | 'hybrid';
+
 export interface ProjectData {
   id: string;          // Har bir loyiha uchun unikal ID
   version: string;
@@ -145,6 +147,7 @@ export interface ProjectData {
   activeRoofId?: string; // Faol tom ID si
   panels: PlacedPanel[];
   financialSettings: FinancialSettings;
+  systemType?: SolarSystemType;
   essConfig?: SelectedEssConfig | null;
   createdAt: string;
   updatedAt: string;

@@ -3,7 +3,7 @@
 import React, { useRef, useEffect } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Roof, PlacedPanel, SimulationState, SelectedEssConfig } from '@/types/solar';
+import { Roof, PlacedPanel, SimulationState, SelectedEssConfig, SolarSystemType } from '@/types/solar';
 import { calculateSunPosition } from '@/utils/solarCalc';
 import { calculateEffectiveLightIntensity } from '@/utils/weatherService';
 import { SunShadowControls } from './SunShadowControls';
@@ -14,6 +14,7 @@ interface Viewport3DProps {
   panels: PlacedPanel[];
   simulation: SimulationState;
   onSimulationChange: (sim: SimulationState) => void;
+  systemType?: SolarSystemType;
   essConfig?: SelectedEssConfig | null;
   onRoofPositionChange?: (roofId: string, posX: number, posZ: number) => void;
 }
@@ -120,7 +121,8 @@ function buildRoofAndBrackets3D(
   panels: PlacedPanel[],
   texture: THREE.CanvasTexture | null,
   isActive: boolean,
-  essConfig?: SelectedEssConfig | null
+  essConfig?: SelectedEssConfig | null,
+  systemType: SolarSystemType = 'on_grid'
 ): THREE.Group {
   const W = targetRoof.width / 100;   // Tom eni (X o'qi)
   const D = targetRoof.height / 100;  // Tom uzunligi (Z o'qi)
@@ -465,8 +467,12 @@ function buildRoofAndBrackets3D(
     roofGroupTilted.add(mountAssembly);
   });
 
-  // 4. 3D UY DEVORIGA BATAREYA (ESS) VA INVERTOR O'RNATISH
-  if (isActive && essConfig && (essConfig.batteryId || essConfig.inverterId)) {
+  // 4. 3D UY DEVORIGA INVERTOR VA BATAREYA (ESS) O'RNATISH (On-Grid / Off-Grid / Gibrid ga qarab)
+  const hasBatteryIn3D =
+    systemType === 'off_grid' || systemType === 'hybrid' || !!essConfig?.batteryId;
+  const showEquipment3D = isActive && (hasBatteryIn3D || systemType === 'on_grid' || !!essConfig?.inverterId);
+
+  if (showEquipment3D) {
     const essGroup = new THREE.Group();
     const bodyWhiteMat = new THREE.MeshStandardMaterial({
       color: '#f8fafc',
@@ -480,24 +486,22 @@ function buildRoofAndBrackets3D(
     });
     const ledGreenMat = new THREE.MeshBasicMaterial({ color: '#10b981' });
 
-    // Gibrid Invertor bloki (yuqori qism)
-    if (essConfig.inverterId || essConfig.batteryId) {
-      const invBox = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.62, 0.22), bodyWhiteMat);
-      invBox.position.set(0, 1.82, 0);
-      invBox.castShadow = true;
-      essGroup.add(invBox);
+    // Invertor bloki (har doim On-Grid, Off-Grid va Gibrid da ko'rinadi)
+    const invBox = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.62, 0.22), bodyWhiteMat);
+    invBox.position.set(0, 1.82, 0);
+    invBox.castShadow = true;
+    essGroup.add(invBox);
 
-      const invTop = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.24), trimDarkMat);
-      invTop.position.set(0, 2.13, 0);
-      essGroup.add(invTop);
+    const invTop = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.24), trimDarkMat);
+    invTop.position.set(0, 2.13, 0);
+    essGroup.add(invTop);
 
-      const invLed = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.035, 0.02), ledGreenMat);
-      invLed.position.set(0, 1.92, 0.115);
-      essGroup.add(invLed);
-    }
+    const invLed = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.035, 0.02), ledGreenMat);
+    invLed.position.set(0, 1.92, 0.115);
+    essGroup.add(invLed);
 
-    // Batareya (ESS) bloki (pastki qism)
-    if (essConfig.batteryId) {
+    // Batareya (ESS) bloki — faqat Off-Grid yoki Gibrid (yoki katalogdan batareya tanlanganda)
+    if (hasBatteryIn3D) {
       const batBox = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.85, 0.24), bodyWhiteMat);
       batBox.position.set(0, 0.92, 0);
       batBox.castShadow = true;
@@ -511,7 +515,7 @@ function buildRoofAndBrackets3D(
       batLed.position.set(0, 1.15, 0.125);
       essGroup.add(batLed);
 
-      // Invertor va Batareya orasidagi kabellar (2 ta kanal)
+      // Invertor va Batareya orasidagi kabellar
       const cableGeom = new THREE.CylinderGeometry(0.018, 0.018, 0.26, 8);
       const cable1 = new THREE.Mesh(cableGeom, trimDarkMat);
       cable1.position.set(-0.1, 1.42, 0);
@@ -521,8 +525,8 @@ function buildRoofAndBrackets3D(
       essGroup.add(cable2);
     }
 
-    const offsetRatio = Math.max(-0.65, Math.min(0.65, essConfig.offsetRatio ?? -0.35));
-    const wall = essConfig.wall || 'front';
+    const offsetRatio = Math.max(-0.65, Math.min(0.65, essConfig?.offsetRatio ?? -0.35));
+    const wall = essConfig?.wall || 'front';
     if (wall === 'front') {
       essGroup.position.set(offsetRatio * (wallW / 2 - 0.55), 0, projD / 2 + 0.14);
       essGroup.rotation.y = 0;
@@ -552,6 +556,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   panels,
   simulation,
   onSimulationChange,
+  systemType = 'on_grid',
   essConfig,
   onRoofPositionChange,
 }) => {
@@ -759,13 +764,20 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       });
 
       const isActive = r.id === roof.id;
-      const roof3D = buildRoofAndBrackets3D(r, roofPanels, panelTextureRef.current, isActive, essConfig);
+      const roof3D = buildRoofAndBrackets3D(
+        r,
+        roofPanels,
+        panelTextureRef.current,
+        isActive,
+        essConfig,
+        systemType
+      );
       const hasCustomPos = r.positionX !== undefined || r.positionZ !== undefined;
       roof3D.position.x = hasCustomPos ? (r.positionX ?? 0) : totalCount > 1 ? roofCenterX : 0;
       roof3D.position.z = r.positionZ ?? 0;
       root.add(roof3D);
     });
-  }, [roof, roofs, panels, essConfig]);
+  }, [roof, roofs, panels, essConfig, systemType]);
 
   return (
     <div className="relative w-full h-full bg-cream-100 overflow-hidden select-none">
@@ -796,6 +808,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               <span className="text-purple-600 font-bold">{roofs.length} ta tom</span>
             </>
           )}
+          <span className="text-gray-300 dark:text-navy-700">|</span>
+          <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+            {systemType === 'off_grid'
+              ? 'Off-Grid'
+              : systemType === 'hybrid'
+                ? 'Gibrid'
+                : 'On-Grid'}
+          </span>
         </div>
 
         {/* 2+ tom bo'lganda faol tomni 3D sahnada surish (X / Z) */}

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { supabase, saveStoredUserSession, clearStoredUserSession, getAuthRedirectUrl } from '@/lib/supabase';
+import { supabase, saveStoredUserSession, clearStoredUserSession, getAuthRedirectUrl, ensureUserProfile } from '@/lib/supabase';
 import {
   X,
   User,
@@ -113,24 +113,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             setLoading(false);
             return;
           }
+          if (errLower.includes('password') && (errLower.includes('6') || errLower.includes('least') || errLower.includes('weak'))) {
+            setErrorMsg('Parol kamida 6 ta belgidan iborat bo\'lishi kerak.');
+            setLoading(false);
+            return;
+          }
+          if (errLower.includes('rate limit') || errLower.includes('too many')) {
+            setErrorMsg('Juda ko\'p urinish. Iltimos, biroz kutib qayta urinib ko\'ring.');
+            setLoading(false);
+            return;
+          }
           throw signUpError;
         }
 
         // Agar Supabase darhol sessiya qaytargan bo'lsa (email confirmation off)
         if (signUpData?.session && signUpData.user) {
           saveStoredUserSession(signUpData.user);
+          await ensureUserProfile(signUpData.user);
           setSuccessMsg('Muvaffaqiyatli ro\'yxatdan o\'tdingiz! Xush kelibsiz.');
           onAuthSuccess(signUpData.user);
           setTimeout(() => {
             onClose();
-          }, 800);
+          }, 600);
           return;
         }
 
         // Agar email tasdiqlash yoqilgan bo'lsa
         if (signUpData?.user) {
           setSuccessMsg(
-            `Ajoyib! Ro'yxatdan o'tdingiz. Tasdiqlash xati ${cleanEmail} manziliga yuborildi. Iltimos, pochtangizni ochib havolani bosing.`
+            'Emailingizga tasdiqlash havolasi yuborildi. Pochtangizni tekshiring.'
           );
           setShowResendBtn(true);
         }
@@ -153,16 +164,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             errLower.includes('invalid_grant')
           ) {
             setErrorMsg('Email yoki parol noto\'g\'ri kiritildi');
+          } else if (errLower.includes('rate limit') || errLower.includes('too many')) {
+            setErrorMsg('Juda ko\'p urinish. Iltimos, biroz kutib qayta urinib ko\'ring.');
           } else {
             setErrorMsg(error.message);
           }
         } else if (data?.user) {
           saveStoredUserSession(data.user);
+          await ensureUserProfile(data.user);
           setSuccessMsg('Xush kelibsiz! Tizimga muvaffaqiyatli kirdingiz.');
           onAuthSuccess(data.user);
           setTimeout(() => {
             onClose();
-          }, 700);
+          }, 500);
         }
       }
     } catch (err: any) {
@@ -214,8 +228,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-navy-950/70 backdrop-blur-sm animate-in fade-in">
-      <div className="bg-white dark:bg-navy-900 rounded-3xl max-w-md w-full p-6 sm:p-7 shadow-2xl border border-cream-200 dark:border-navy-700 relative text-navy-900 dark:text-cream-100 transition-colors">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-navy-950/70 backdrop-blur-sm animate-in fade-in overflow-y-auto">
+      <div className="bg-white dark:bg-navy-900 rounded-3xl max-w-md w-full max-w-[calc(100vw-1.5rem)] p-4 sm:p-7 shadow-2xl border border-cream-200 dark:border-navy-700 relative my-auto text-navy-900 dark:text-cream-100 transition-colors box-border">
         
         {/* Yopish tugmasi */}
         <button
@@ -388,7 +402,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="Masalan: Sardor Rahimov"
                       required
-                      className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-cream-300 dark:border-navy-700 dark:bg-navy-800 focus:outline-none focus:ring-2 focus:ring-amber-500 dark:text-white"
+                      className="w-full pl-9 pr-3 py-2 text-sm sm:text-xs rounded-xl border border-cream-300 dark:border-navy-700 dark:bg-navy-800 focus:outline-none focus:ring-2 focus:ring-amber-500 dark:text-white box-border"
                     />
                   </div>
                 </div>
@@ -406,7 +420,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="ism@kompaniya.uz"
                     required
-                    className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-cream-300 dark:border-navy-700 dark:bg-navy-800 focus:outline-none focus:ring-2 focus:ring-amber-500 dark:text-white"
+                    className="w-full pl-9 pr-3 py-2 text-sm sm:text-xs rounded-xl border border-cream-300 dark:border-navy-700 dark:bg-navy-800 focus:outline-none focus:ring-2 focus:ring-amber-500 dark:text-white box-border"
                   />
                 </div>
               </div>
@@ -424,7 +438,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     placeholder="••••••••"
                     required
                     minLength={6}
-                    className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-cream-300 dark:border-navy-700 dark:bg-navy-800 focus:outline-none focus:ring-2 focus:ring-amber-500 dark:text-white"
+                    className="w-full pl-9 pr-3 py-2 text-sm sm:text-xs rounded-xl border border-cream-300 dark:border-navy-700 dark:bg-navy-800 focus:outline-none focus:ring-2 focus:ring-amber-500 dark:text-white box-border"
                   />
                 </div>
               </div>
@@ -437,7 +451,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 {loading ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Yuklanmoqda...</span>
+                    <span>Kutilmoqda...</span>
                   </>
                 ) : mode === 'signin' ? (
                   <>
