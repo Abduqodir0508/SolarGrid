@@ -24,14 +24,17 @@ export function generateSmartLayout(
   // 1. Yonma-yon bo'shliq (2–3 sm, default 2.5 sm)
   const colSpacing = config.colSpacingCm ?? COLUMN_GAP_CM;
 
-  // 2. Qatorlar oralig'i (50–120 sm, soya tushmaslik uchun)
+  // 2. Qatorlar oralig'i:
+  // - Tekis tomda (pitch <= 5°): 50–120 sm (soya tushmaslik uchun)
+  // - Qiya tomda (pitch > 5°): 25 sm texnik yurish yo'lagi
+  const isFlatRoof = (roof.pitch || 0) <= 5;
   const rowSpacing =
-    config.spacingCm && config.spacingCm >= 50
+    config.spacingCm && config.spacingCm >= (isFlatRoof ? 50 : 20)
       ? config.spacingCm
-      : calculateOptimalRowSpacing(roof.tiltAngle || 30, panelH);
+      : calculateOptimalRowSpacing(roof.tiltAngle || 30, panelH, roof.pitch || 0);
 
-  // 3. Tom chetlaridan xavfsizlik chegarasi (30–50 sm, default 40 sm)
-  const margin = config.marginCm && config.marginCm >= 30 ? config.marginCm : ROOF_SAFETY_MARGIN_CM;
+  // 3. Tom chetlaridan xavfsizlik chegarasi (kamida 40 sm)
+  const margin = config.marginCm && config.marginCm >= 40 ? config.marginCm : ROOF_SAFETY_MARGIN_CM;
 
   // Foydalanish mumkin bo'lgan maksimal maydon
   const availW = Math.max(0, roof.width - 2 * margin);
@@ -130,6 +133,16 @@ export function generateSmartLayout(
 
       const posX = Math.round((startX + c * (panelW + colSpacing)) * 10) / 10;
       const posY = Math.round((startY + r * (panelH + rowSpacing)) * 10) / 10;
+
+      // Qat'iy chegara nazorati: hech bir panel tom chetidan tashqariga chiqmasin
+      if (
+        posX < margin - 0.1 ||
+        posY < margin - 0.1 ||
+        posX + panelW > roof.width - margin + 0.1 ||
+        posY + panelH > roof.height - margin + 0.1
+      ) {
+        continue;
+      }
 
       panels.push({
         id: `panel-${Date.now()}-${r}-${c}-${Math.random().toString(36).substr(2, 4)}`,

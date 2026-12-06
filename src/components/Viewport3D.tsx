@@ -120,11 +120,68 @@ function buildRoofAndBrackets3D(
 ): THREE.Group {
   const roofWM = targetRoof.width / 100;
   const roofHM = targetRoof.height / 100;
-  const roofThicknessM = 0.15;
+  const roofThicknessM = 0.16;
+  const eaveHeightM = 3.0; // Tomning eng pastki cheti yerdan kamida 3.0 m balandlikda
+
+  const pitchDeg = Math.max(0, Math.min(75, targetRoof.pitch || 0));
+  const pitchRad = THREE.MathUtils.degToRad(pitchDeg);
+  const isFlatRoof = pitchDeg <= 5;
 
   const roofGroup = new THREE.Group();
 
-  // Tom maydoni
+  // 1. BINO KORPUSI (3D devorlar, poydevor va tom osti frontoni)
+  const wallW = Math.max(1.2, roofWM - 0.5); // 25 sm tom karnizi
+  const projectedRoofD = Math.max(1.2, roofHM * Math.cos(pitchRad));
+  const wallD = Math.max(1.2, projectedRoofD - 0.5);
+
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: isActive ? '#F8FAFC' : '#E2E8F0',
+    roughness: 0.85,
+    metalness: 0.05,
+  });
+  const wallEdgeMat = new THREE.LineBasicMaterial({ color: '#CBD5E1' });
+
+  // Poydevor plitasi (y = 0 da)
+  const plinthGeom = new THREE.BoxGeometry(wallW + 0.3, 0.14, wallD + 0.3);
+  const plinthMat = new THREE.MeshStandardMaterial({ color: '#CBD5E1', roughness: 0.9 });
+  const plinthMesh = new THREE.Mesh(plinthGeom, plinthMat);
+  plinthMesh.position.set(0, 0.07, 0);
+  plinthMesh.receiveShadow = true;
+  plinthMesh.castShadow = true;
+  roofGroup.add(plinthMesh);
+
+  // Asosiy devorlar korpusi (y = 0 dan eaveHeightM gacha)
+  const wallGeom = new THREE.BoxGeometry(wallW, eaveHeightM, wallD);
+  const wallMesh = new THREE.Mesh(wallGeom, wallMat);
+  wallMesh.position.set(0, eaveHeightM / 2, 0);
+  wallMesh.castShadow = true;
+  wallMesh.receiveShadow = true;
+  wallMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(wallGeom), wallEdgeMat));
+  roofGroup.add(wallMesh);
+
+  // Qiya tom ostidagi uchburchak fronton (devor va tom orasini yopish uchun)
+  if (pitchDeg > 1) {
+    const riseH = wallD * Math.tan(pitchRad);
+    const gableShape = new THREE.Shape();
+    gableShape.moveTo(-wallD / 2, 0);
+    gableShape.lineTo(wallD / 2, 0);
+    gableShape.lineTo(-wallD / 2, riseH);
+    gableShape.closePath();
+
+    const gableGeom = new THREE.ExtrudeGeometry(gableShape, {
+      depth: wallW,
+      bevelEnabled: false,
+    });
+    gableGeom.translate(0, 0, -wallW / 2);
+    const gableMesh = new THREE.Mesh(gableGeom, wallMat);
+    gableMesh.rotation.y = -Math.PI / 2;
+    gableMesh.position.set(0, eaveHeightM - 0.04, 0);
+    gableMesh.castShadow = true;
+    gableMesh.receiveShadow = true;
+    roofGroup.add(gableMesh);
+  }
+
+  // 2. TOM PLITASI (eng pastki cheti y = eaveHeightM da bo'ladi)
   const roofGeom = new THREE.BoxGeometry(roofWM, roofThicknessM, roofHM);
   const roofMat = new THREE.MeshStandardMaterial({
     color: isActive ? '#FFFFFF' : '#E2E8F0',
@@ -136,8 +193,8 @@ function buildRoofAndBrackets3D(
   roofMesh.castShadow = true;
 
   const tiltedGroup = new THREE.Group();
-  tiltedGroup.position.y = 1.5;
-  tiltedGroup.rotation.x = THREE.MathUtils.degToRad(-targetRoof.pitch);
+  tiltedGroup.position.y = eaveHeightM + (roofHM / 2) * Math.sin(pitchRad);
+  tiltedGroup.rotation.x = -pitchRad;
   tiltedGroup.add(roofMesh);
 
   // Faol tom hoshiyasi (aktivligini ko'rsatish)
@@ -176,72 +233,101 @@ function buildRoofAndBrackets3D(
     metalness: 0.92,
   });
 
-  // Kronshteyn qiyalik burchagi (20°-35°, default 30°)
-  const tiltDeg = targetRoof.tiltAngle || 30;
-  const tiltRad = THREE.MathUtils.degToRad(tiltDeg);
+  // 3. DOUBLE-TILT FIX:
+  // - Qiya tomda (pitch > 5°): panellar tomga PARALLEL (kronshteyn 0°, past profilli reyka)
+  // - Tekis tomda (pitch <= 5°): uchburchak kronshteyn (15°-35°, jami <= 40°)
+  const rawBracketTilt = targetRoof.tiltAngle || 30;
+  const effectiveBracketTiltDeg = isFlatRoof
+    ? Math.max(15, Math.min(35, Math.min(rawBracketTilt, 40 - pitchDeg)))
+    : 0;
+  const tiltRad = THREE.MathUtils.degToRad(effectiveBracketTiltDeg);
 
   panels.forEach((p) => {
+    if (p.width > targetRoof.width || p.height > targetRoof.height) return;
+
+    // Qat'iy tom chegarasi ichida ushlash
+    const clampedX = Math.max(0, Math.min(p.x, targetRoof.width - p.width));
+    const clampedY = Math.max(0, Math.min(p.y, targetRoof.height - p.height));
+
     const pWM = p.width / 100;
     const pHM = p.height / 100;
     const pThickM = 0.035;
 
-    const posX = p.x / 100 + pWM / 2 - roofWM / 2;
-    const posZ = p.y / 100 + pHM / 2 - roofHM / 2;
-    const baseElevation = roofThicknessM / 2 + 0.02;
+    const posX = clampedX / 100 + pWM / 2 - roofWM / 2;
+    const posZ = clampedY / 100 + pHM / 2 - roofHM / 2;
+    const baseElevation = roofThicknessM / 2;
 
     const mountAssembly = new THREE.Group();
     mountAssembly.position.set(posX, baseElevation, posZ);
 
-    // Tirgak balandliklari
-    const frontLegH = 0.06; // 6 sm oldingi oyoq
-    const rearLegH = frontLegH + pHM * Math.sin(tiltRad); // Orqa ko'tarilgan oyoq
-
-    const legThick = 0.03;
-    const legW = 0.035;
-
-    // A) Orqa ko'tarilgan tirgaklar (Chap va O'ng)
-    const rearLegGeom = new THREE.BoxGeometry(legW, rearLegH, legThick);
-    const rearLeft = new THREE.Mesh(rearLegGeom, bracketMat);
-    rearLeft.position.set(-pWM / 2 + 0.06, rearLegH / 2, -pHM / 2 + 0.04);
-    rearLeft.castShadow = true;
-    mountAssembly.add(rearLeft);
-
-    const rearRight = new THREE.Mesh(rearLegGeom, bracketMat);
-    rearRight.position.set(pWM / 2 - 0.06, rearLegH / 2, -pHM / 2 + 0.04);
-    rearRight.castShadow = true;
-    mountAssembly.add(rearRight);
-
-    // B) Oldingi pastki tirgaklar
-    const frontLegGeom = new THREE.BoxGeometry(legW, frontLegH, legThick);
-    const frontLeft = new THREE.Mesh(frontLegGeom, bracketMat);
-    frontLeft.position.set(-pWM / 2 + 0.06, frontLegH / 2, pHM / 2 - 0.04);
-    frontLeft.castShadow = true;
-    mountAssembly.add(frontLeft);
-
-    const frontRight = new THREE.Mesh(frontLegGeom, bracketMat);
-    frontRight.position.set(pWM / 2 - 0.06, frontLegH / 2, pHM / 2 - 0.04);
-    frontRight.castShadow = true;
-    mountAssembly.add(frontRight);
-
-    // C) Diagonal uchburchak tirgak profili
-    const diagLen = Math.sqrt(Math.pow(pHM, 2) + Math.pow(rearLegH - frontLegH, 2));
-    const diagGeom = new THREE.BoxGeometry(0.025, diagLen, 0.025);
-    const diagLeft = new THREE.Mesh(diagGeom, bracketMat);
-    diagLeft.rotation.x = Math.PI / 2 + tiltRad;
-    diagLeft.position.set(-pWM / 2 + 0.06, (frontLegH + rearLegH) / 2, 0);
-    diagLeft.castShadow = true;
-    mountAssembly.add(diagLeft);
-
-    const diagRight = new THREE.Mesh(diagGeom, bracketMat);
-    diagRight.rotation.x = Math.PI / 2 + tiltRad;
-    diagRight.position.set(pWM / 2 - 0.06, (frontLegH + rearLegH) / 2, 0);
-    diagRight.castShadow = true;
-    mountAssembly.add(diagRight);
-
-    // D) QIYLIK BURCHAGIDA KRONSHTEYNGA O'RNATILGAN PANEL
     const panelTiltedGroup = new THREE.Group();
-    panelTiltedGroup.position.set(0, (frontLegH + rearLegH) / 2, 0);
-    panelTiltedGroup.rotation.x = -tiltRad;
+
+    if (isFlatRoof) {
+      // TEKIS TOM: Uchburchak kronshteyn tirgaklar (15°-35°)
+      const frontLegH = 0.06;
+      const rearLegH = frontLegH + pHM * Math.sin(tiltRad);
+      const legThick = 0.03;
+      const legW = 0.035;
+
+      const rearLegGeom = new THREE.BoxGeometry(legW, rearLegH, legThick);
+      const rearLeft = new THREE.Mesh(rearLegGeom, bracketMat);
+      rearLeft.position.set(-pWM / 2 + 0.06, rearLegH / 2, -pHM / 2 + 0.04);
+      rearLeft.castShadow = true;
+      mountAssembly.add(rearLeft);
+
+      const rearRight = new THREE.Mesh(rearLegGeom, bracketMat);
+      rearRight.position.set(pWM / 2 - 0.06, rearLegH / 2, -pHM / 2 + 0.04);
+      rearRight.castShadow = true;
+      mountAssembly.add(rearRight);
+
+      const frontLegGeom = new THREE.BoxGeometry(legW, frontLegH, legThick);
+      const frontLeft = new THREE.Mesh(frontLegGeom, bracketMat);
+      frontLeft.position.set(-pWM / 2 + 0.06, frontLegH / 2, pHM / 2 - 0.04);
+      frontLeft.castShadow = true;
+      mountAssembly.add(frontLeft);
+
+      const frontRight = new THREE.Mesh(frontLegGeom, bracketMat);
+      frontRight.position.set(pWM / 2 - 0.06, frontLegH / 2, pHM / 2 - 0.04);
+      frontRight.castShadow = true;
+      mountAssembly.add(frontRight);
+
+      const diagLen = Math.sqrt(Math.pow(pHM, 2) + Math.pow(rearLegH - frontLegH, 2));
+      const diagGeom = new THREE.BoxGeometry(0.025, diagLen, 0.025);
+      const diagLeft = new THREE.Mesh(diagGeom, bracketMat);
+      diagLeft.rotation.x = Math.PI / 2 + tiltRad;
+      diagLeft.position.set(-pWM / 2 + 0.06, (frontLegH + rearLegH) / 2, 0);
+      diagLeft.castShadow = true;
+      mountAssembly.add(diagLeft);
+
+      const diagRight = new THREE.Mesh(diagGeom, bracketMat);
+      diagRight.rotation.x = Math.PI / 2 + tiltRad;
+      diagRight.position.set(pWM / 2 - 0.06, (frontLegH + rearLegH) / 2, 0);
+      diagRight.castShadow = true;
+      mountAssembly.add(diagRight);
+
+      panelTiltedGroup.position.set(0, (frontLegH + rearLegH) / 2, 0);
+      panelTiltedGroup.rotation.x = -tiltRad;
+    } else {
+      // QIYA TOM: Past profilli alyuminiy reyka ustida tomga PARALLEL (0° qo'shimcha qiyalik)
+      const railStandH = 0.06; // 6 sm past profilli reyka balandligi
+      panelTiltedGroup.position.set(0, railStandH + pThickM / 2, 0);
+      panelTiltedGroup.rotation.x = 0;
+
+      // Tomga mahkamlanadigan 4 ta kichik L-kronshteyn tayanch
+      const footGeom = new THREE.BoxGeometry(0.035, railStandH, 0.04);
+      const offsets: Array<[number, number]> = [
+        [-pWM / 2 + 0.08, -pHM / 4],
+        [pWM / 2 - 0.08, -pHM / 4],
+        [-pWM / 2 + 0.08, pHM / 4],
+        [pWM / 2 - 0.08, pHM / 4],
+      ];
+      offsets.forEach(([ox, oz]) => {
+        const foot = new THREE.Mesh(footGeom, bracketMat);
+        foot.position.set(ox, railStandH / 2, oz);
+        foot.castShadow = true;
+        mountAssembly.add(foot);
+      });
+    }
 
     // Alyuminiy ramka
     const frameGeom = new THREE.BoxGeometry(pWM, pThickM, pHM);
@@ -499,7 +585,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         <span>Tom qiyaligi: {roof.pitch}°</span>
         <span className="text-gray-300 dark:text-navy-700">|</span>
         <span className="text-amber-600 dark:text-amber-400 font-bold">
-          Kronshteyn qiyaligi: {roof.tiltAngle || 30}°
+          {roof.pitch > 5
+            ? 'Parallel montaj (0°)'
+            : `Kronshteyn qiyaligi: ${Math.max(15, Math.min(35, roof.tiltAngle || 30))}°`}
         </span>
         {roofs.length > 1 && (
           <>

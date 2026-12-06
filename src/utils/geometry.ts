@@ -1,20 +1,30 @@
 import { PlacedPanel, Roof, RulerMeasurement } from '@/types/solar';
 
 // Quyosh tizimining fizik va montaj standartlari (O'zbekiston iqlimiga moslangan):
-export const COLUMN_GAP_CM = 2.5;       // Yonma-yon panellar orasida: 2–3 sm (qisqichlar va issiqlik kengayishi uchun)
-export const MOUNTING_GAP_CM = 2.5;     // Orqaga moslik uchun
-export const ROOF_SAFETY_MARGIN_CM = 40;// Tomning barcha chetlaridan: 30–50 sm (standart 40 sm) xavfsizlik masofasi
-export const SNAP_THRESHOLD_CM = 15;    // Magnitdek tortishish masofasi (sm)
-export const DEFAULT_TILT_ANGLE = 30;   // Optimal qiyalik 30°–35°
+export const COLUMN_GAP_CM = 2.5;         // Yonma-yon panellar orasida: 2–3 sm (qisqichlar va issiqlik kengayishi uchun)
+export const MOUNTING_GAP_CM = 2.5;       // Orqaga moslik uchun
+export const PITCHED_ROW_WALKWAY_CM = 25; // Qiya tomda texnik yurish yo'lagi: 20–30 sm
+export const ROOF_SAFETY_MARGIN_CM = 40;  // Tomning barcha chetlaridan: 30–50 sm (standart 40 sm) xavfsizlik masofasi
+export const SNAP_THRESHOLD_CM = 15;      // Magnitdek tortishish masofasi (sm)
+export const DEFAULT_TILT_ANGLE = 30;     // Optimal qiyalik 30°–35°
 
 /**
  * Optimal qatorlar orasidagi masofani hisoblash (inter-row shading prevention)
- * Bir panel ikkinchisiga soya tushirmasligi uchun qiyalik burchagiga qarab 50–120 sm (0.5–1.2 m) oralig'i
+ * - Tekis tomda (roofPitch <= 5°): kronshteyn balandligiga qarab 50–120 sm (soya tushmasligi uchun)
+ * - Qiya tomda (roofPitch > 5°): panellar tom tekisligiga parallel yotadi, faqat 25 sm texnik yo'lak
  */
-export function calculateOptimalRowSpacing(tiltAngle: number = 30, panelHeight: number = 227.8): number {
+export function calculateOptimalRowSpacing(
+  tiltAngle: number = 30,
+  panelHeight: number = 227.8,
+  roofPitch: number = 0
+): number {
+  if (roofPitch > 5) {
+    return PITCHED_ROW_WALKWAY_CM; // 25 sm texnik yo'lak
+  }
+
   // Qishki quyosh O'zbekistonda eng past burchakda (~26° dekabr peshinida)
   const winterSunAltitudeRad = (26 * Math.PI) / 180;
-  const tiltRad = (Math.max(15, Math.min(45, tiltAngle)) * Math.PI) / 180;
+  const tiltRad = (Math.max(15, Math.min(35, tiltAngle)) * Math.PI) / 180;
 
   // Panelning vertikal ko'tarilish balandligi
   const verticalHeight = panelHeight * Math.sin(tiltRad);
@@ -66,7 +76,7 @@ export function calculateMaxPanelCapacity(
   const panelW = rotation === 0 ? spec.width : spec.height;
   const panelH = rotation === 0 ? spec.height : spec.width;
   const colSpacing = COLUMN_GAP_CM; // 2.5 sm
-  const rowSpacing = calculateOptimalRowSpacing(tiltAngle || roof.tiltAngle || 30, panelH); // 50-120 sm
+  const rowSpacing = calculateOptimalRowSpacing(tiltAngle || roof.tiltAngle || 30, panelH, roof.pitch);
   const margin = ROOF_SAFETY_MARGIN_CM; // 40 sm
 
   const availW = Math.max(0, roof.width - 2 * margin);
